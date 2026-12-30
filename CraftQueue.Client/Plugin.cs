@@ -6,8 +6,14 @@ using EFT.Communications;
 using EFT;
 using EFT.Hideout;
 using EFT.InventoryLogic;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
+using BepInEx.Unity.IL2CPP.Configuration;
+using Il2CppInterop.Runtime.InteropTypes;
+using SPTushonka.Common.Http;
+using SPTushonka.Reflection.Il2Cpp;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -19,12 +25,15 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 using JsonType;
+using ProductionSnapshot = Il2CppSystem.Collections.Generic.Dictionary<string, EFT.Hideout.ProductionData>;
+using SpentItems = Il2CppSystem.Collections.Generic.IEnumerable<EFT.InventoryLogic.IItemOperationResult>;
 
 namespace CraftQueue
 {
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
     [BepInDependency(CraftQueue.UI.WebOverlayGate.LibraryGuid, BepInDependency.DependencyFlags.SoftDependency)]
-    public class Plugin : BaseUnityPlugin
+    [BepInDependency("com.sptushonka.core", ">=5.0.0")]
+    public class Plugin : BasePlugin
     {
         public const string PluginGuid = CraftQueueProtocol.ModGuid;
         public const string PluginName = CraftQueueProtocol.PluginName;
@@ -41,6 +50,7 @@ namespace CraftQueue
         private const float StallWarningSeconds = 60f;
 
         private readonly Dictionary<string, float> collectRetryAt = new Dictionary<string, float>(StringComparer.Ordinal);
+        private readonly CollectFailureTracker collectFailures = new CollectFailureTracker();
         private readonly Dictionary<string, CachedCommandResult> commandResults = new Dictionary<string, CachedCommandResult>(StringComparer.Ordinal);
         private readonly Dictionary<string, string> runIds = new Dictionary<string, string>(StringComparer.Ordinal);
         private List<string> clientApiHosts;
@@ -91,14 +101,42 @@ namespace CraftQueue
         {
             this.Logger.LogDebug("task bar button: " + message);
         }
+
+        internal void LogDriverFailure(string message)
+        {
+            this.Logger.LogWarning(message);
+        }
+        private readonly List<KeyValuePair<float, Action>> delayedActions = new List<KeyValuePair<float, Action>>();
+
+        private ManualLogSource Logger => this.Log;
+
         internal void RunDelayed(float seconds, Action action)
         {
-            this.StartCoroutine(runDelayed(seconds, action));
+            this.delayedActions.Add(new KeyValuePair<float, Action>(Time.time + seconds, action));
         }
 
-        private static System.Collections.IEnumerator runDelayed(float seconds, Action action)
+        private void runDueActions()
         {
-            yield return new WaitForSeconds(seconds);
+            for (int index = 0; index < this.delayedActions.Count; index++)
+            {
+                if (Time.time < this.delayedActions[index].Key)
+                    continue;
+
+                Action action = this.delayedActions[index].Value;
+                this.delayedActions.RemoveAt(index--);
+                runDelayedAction(action);
+            }
+        }
+
+        public override void Load()
+        {
+            this.initialize();
+            PluginDriver.Owner = this;
+            this.AddComponent<PluginDriver>();
+        }
+
+        private static void runDelayedAction(Action action)
+        {
             try
             {
                 action();
@@ -109,8 +147,15 @@ namespace CraftQueue
                     + ex.GetType().Name + ": " + ex.Message + ").");
             }
         }
+        private static ConfigDescription tagged(string displayName, int order, string description)
+        {
+            return new ConfigDescription(
+                description,
+                null,
+                new ConfigurationManagerAttributes { DispName = displayName, Order = order });
+        }
 
-        private void Awake()
+        private void initialize()
         {
             Instance = this;
             this.clientApiHosts = getClientApiHosts();
@@ -118,27 +163,27 @@ namespace CraftQueue
                 "Web Interface",
                 "Open in browser",
                 new KeyboardShortcut(KeyCode.F9),
-                "Opens your personal CraftQueue web interface.");
+                tagged("Open Web Interface", 50, "Opens your personal CraftQueue web interface."));
             this.openInBrowserKey = this.Config.Bind(
                 "Web Interface",
                 "Open in external browser",
                 new KeyboardShortcut(KeyCode.F9, KeyCode.LeftShift),
-                "Opens the web interface in the external browser even when the overlay is enabled.");
+                tagged("Open In External Browser", 40, "Opens the web interface in the external browser even when the overlay is enabled."));
             this.useOverlay = this.Config.Bind(
                 "Web Interface",
                 "Show as in-game overlay",
                 true,
-                "Show the web interface in a window over the game instead of the external browser. Needs the WebView2 runtime, which current Windows installs ship with; without it the browser is used.");
+                tagged("Show As In-Game Overlay", 30, "Show the web interface in a window over the game instead of the external browser. Needs the WebView2 runtime, which current Windows installs ship with; without it the browser is used."));
             this.showOverlayFrame = this.Config.Bind(
                 "Web Interface",
                 "Show window title bar",
                 true,
-                "Draw a title bar on the overlay window. Without it the window cannot be moved or resized and closes only via F9 or Escape. Takes effect when the overlay is next created (usually the next game start).");
+                tagged("Show Window Title Bar", 20, "Draw a title bar on the overlay window. Without it the window cannot be moved or resized and closes only via F9 or Escape. Takes effect when the overlay is next created (usually the next game start)."));
             this.showTaskBarButton = this.Config.Bind(
                 "Web Interface",
                 "Show menu bar button",
                 true,
-                "Add a CRAFT QUEUE button to the bottom menu bar, next to HIDEOUT. Takes effect when the menu is next rebuilt (usually the next game start).");
+                tagged("Show Menu Bar Button", 10, "Add a CRAFT QUEUE button to the bottom menu bar, next to HIDEOUT. Takes effect when the menu is next rebuilt (usually the next game start)."));
 
             try
             {
@@ -151,8 +196,9 @@ namespace CraftQueue
             }
         }
 
-        private void Update()
+        internal void DriverUpdate()
         {
+            this.runDueActions();
             if (this.openInBrowserKey.Value.IsDown())
                 this.openWebInterface(true);
             else if (this.openWebInterfaceKey.Value.IsDown())
@@ -267,7 +313,7 @@ namespace CraftQueue
             if (candidate._inventoryController == null
                 || candidate._inventoryController.Inventory == null
                 || candidate._inventoryController.Inventory.Stash == null
-                || !ReferenceEquals(candidate._inventoryController.Inventory, candidate._session.Profile.Inventory))
+                || !isSameObject(candidate._inventoryController.Inventory, candidate._session.Profile.Inventory))
                 return false;
 
             hideout = candidate;
@@ -278,8 +324,16 @@ namespace CraftQueue
         {
             HideoutRepresentation current;
             return tryGetExecutorHideout(out current)
-                && ReferenceEquals(current, expectedHideout)
-                && ReferenceEquals(current.ProductionController, expectedController);
+                && isSameObject(current, expectedHideout)
+                && isSameObject(current.ProductionController, expectedController);
+        }
+        private static bool isSameObject(object left, object right)
+        {
+            Il2CppObjectBase leftObject = left as Il2CppObjectBase;
+            Il2CppObjectBase rightObject = right as Il2CppObjectBase;
+            if (leftObject != null && rightObject != null)
+                return leftObject.Pointer == rightObject.Pointer;
+            return ReferenceEquals(left, right);
         }
         private async Task abandonClaim(QueueClaim claim)
         {
@@ -320,7 +374,7 @@ namespace CraftQueue
                     "/api/client/poll",
                     "/craftqueue/Poll",
                     payload);
-                parsed = JsonConvert.DeserializeObject<ClientPollResponse>(response);
+                parsed = fromJson<ClientPollResponse>(response);
             }
             catch
             {
@@ -419,14 +473,14 @@ namespace CraftQueue
                 return;
             }
 
-            IEnumerable<IItemOperationResult> spent = null;
+            SpentItems spent = null;
             try
             {
                 if (scheme is ScavCaseScheme)
                 {
-                    spent = hideout.RemoveSpentItems(items.Concat(tools));
+                    spent = hideout.RemoveSpentItems(forGame(items.Concat(tools)));
                     this.processingStep = "waiting for the game to start the scav case run " + claim.recipeId;
-                    IResult result = await hideout._session.StartScavCaseProduction(scheme._id, items, tools);
+                    IResult result = await managed(hideout._session.StartScavCaseProduction(scheme._id, forGame(items), forGame(tools)));
                     this.processingStep = "starting the queued craft " + claim.recipeId;
                     if (result == null || result.Failed)
                     {
@@ -441,7 +495,7 @@ namespace CraftQueue
                 }
                 else
                 {
-                    hideout._session.StartSingleProduction(scheme._id, items, tools);
+                    hideout._session.StartSingleProduction(scheme._id, forGame(items), forGame(tools));
                 }
                 producer.StartProducing(scheme);
             }
@@ -449,7 +503,7 @@ namespace CraftQueue
             {
                 if (spent != null)
                     spent.RollBack();
-                await this.ack(claim.queueId, false, "start_exception", "The game rejected the start: " + ex.Message);
+                await this.ack(claim.queueId, false, "start_exception", "The game rejected the start: " + firstLine(ex.Message));
                 return;
             }
 
@@ -550,7 +604,7 @@ namespace CraftQueue
                     }
 
                     this.processingStep = "waiting for the game to cancel the craft " + command.recipeId;
-                    IResult cancelResult = await hideout.CancelProduction(scheme);
+                    IResult cancelResult = await managed(hideout.CancelProduction(scheme));
                     this.processingStep = "running commands from the web page";
                     result.success = cancelResult != null && cancelResult.Succeed;
                     result.errorCode = result.success ? null : "cancel_failed";
@@ -571,7 +625,7 @@ namespace CraftQueue
             {
                 result.success = false;
                 result.errorCode = "client_exception";
-                result.error = ex.GetType().Name + ": " + ex.Message;
+                result.error = ex.GetType().Name + ": " + firstLine(ex.Message);
                 return result;
             }
         }
@@ -606,7 +660,7 @@ namespace CraftQueue
                 "/api/client/ack",
                 "/craftqueue/Ack",
                 payload);
-            return JsonConvert.DeserializeObject<bool>(response);
+            return fromJson<bool>(response);
         }
 
         private async Task<string> postWithFallback(string webPath, string backendPath, object payload)
@@ -682,7 +736,7 @@ namespace CraftQueue
             try
             {
                 string response = await postSptApi("/craftqueue/ChannelInfo", new { });
-                ClientChannelInfo info = JsonConvert.DeserializeObject<ClientChannelInfo>(response);
+                ClientChannelInfo info = fromJson<ClientChannelInfo>(response);
                 if (info == null || info.port <= 0 || string.IsNullOrEmpty(info.token))
                     throw new InvalidDataException("CraftQueue channel information was incomplete.");
                 this.channelInfo = info;
@@ -708,7 +762,7 @@ namespace CraftQueue
             if (productionGroups == null)
                 return;
 
-            foreach (List<ItemsProducerBase> producers in productionGroups.Values.ToList())
+            foreach (var producers in productionGroups.Values.ToList())
             {
                 if (producers == null)
                     continue;
@@ -718,7 +772,14 @@ namespace CraftQueue
                     if (producer == null || producer.CompleteItemsStorage == null || producer.Schemes == null)
                         continue;
                     if (producer.CompleteItemsStorage.CompleteItemsCount <= 0)
+                    {
+                        if (this.collectFailures.Count > 0)
+                        {
+                            foreach (string finishedRecipeId in producer.Schemes.Keys)
+                                this.collectFailures.Forget(finishedRecipeId);
+                        }
                         continue;
+                    }
                     foreach (string recipeId in producer.Schemes.Keys.ToList())
                     {
                         float retryAt;
@@ -728,7 +789,10 @@ namespace CraftQueue
                         try
                         {
                             if (producer.CompleteItemsStorage.GetItemsCount(recipeId) <= 0)
+                            {
+                                this.collectFailures.Forget(recipeId);
                                 continue;
+                            }
                             BaseHideoutScheme scheme;
                             if (!producer.Schemes.TryGetValue(recipeId, out scheme) || scheme.continuous)
                                 continue;
@@ -736,26 +800,62 @@ namespace CraftQueue
                                 return;
 
                             this.processingStep = "waiting for the game to hand over the finished craft " + recipeId;
-                            bool collected = await hideout.GetProducedItems(producer, recipeId, false);
+                            bool collected = await managed(hideout.GetProducedItems(producer, recipeId, false));
                             this.processingStep = "collecting finished crafts";
                             if (collected)
                             {
                                 producer.GetItems(recipeId);
                                 this.collectRetryAt.Remove(recipeId);
+                                this.logCollectRecovered(recipeId);
                             }
                             else
                             {
                                 this.collectRetryAt[recipeId] = Time.realtimeSinceStartup + CollectRetryInterval;
+                                this.logCollectFailed(recipeId);
                             }
                         }
                         catch (Exception ex)
                         {
                             this.collectRetryAt[recipeId] = Time.realtimeSinceStartup + CollectRetryInterval;
-                            this.Logger.LogWarning("collecting a completed production will retry in 60 seconds (" + ex.Message + ").");
+                            this.Logger.LogWarning("collecting a completed production will retry in 60 seconds (" + firstLine(ex.Message) + ").");
                         }
                     }
                 }
             }
+        }
+        private void logCollectFailed(string recipeId)
+        {
+            int failures = this.collectFailures.RecordFailure(recipeId);
+            this.Logger.LogDebug(string.Format(
+                "the game could not hand over the finished craft {0} (attempt {1}); retrying in {2:0} seconds.",
+                recipeId,
+                failures,
+                CollectRetryInterval));
+
+            if (CollectFailureTracker.ShouldWarn(failures))
+            {
+                this.Logger.LogWarning(string.Format(
+                    "the finished craft {0} could not be collected {1} times in a row. The game does not say why; most likely the stash has no free space for the result. Retrying every {2:0} seconds.",
+                    recipeId,
+                    failures,
+                    CollectRetryInterval));
+            }
+        }
+
+        private void logCollectRecovered(string recipeId)
+        {
+            int failures = this.collectFailures.RecordSuccess(recipeId);
+            if (failures <= 0)
+                return;
+
+            string message = string.Format(
+                "the finished craft {0} was collected after {1} failed attempt(s).",
+                recipeId,
+                failures);
+            if (failures >= CollectFailureTracker.WarnAfterFailures)
+                this.Logger.LogInfo(message);
+            else
+                this.Logger.LogDebug(message);
         }
         private static int occupiedSlots(ItemsProducerBase producer)
         {
@@ -780,7 +880,7 @@ namespace CraftQueue
                 || hideout.ProductionController._areaProducers == null)
                 return slots;
 
-            foreach (List<ItemsProducerBase> producers in hideout.ProductionController._areaProducers.Values)
+            foreach (var producers in hideout.ProductionController._areaProducers.Values)
             {
                 if (producers == null)
                     continue;
@@ -821,9 +921,9 @@ namespace CraftQueue
                 || hideout.ProductionController == null
                 || hideout.ProductionController._areaProducers == null)
                 return productions;
-            Dictionary<string, ProductionData> snapshot = getProfileProductionSnapshot(hideout);
+            ProductionSnapshot snapshot = getProfileProductionSnapshot(hideout);
 
-            foreach (List<ItemsProducerBase> producers in hideout.ProductionController._areaProducers.Values)
+            foreach (var producers in hideout.ProductionController._areaProducers.Values)
             {
                 if (producers == null)
                     continue;
@@ -845,9 +945,9 @@ namespace CraftQueue
             List<object> productions,
             HashSet<string> seenRuns,
             ItemsProducerBase producer,
-            Dictionary<string, ProductionData> snapshot)
+            ProductionSnapshot snapshot)
         {
-            foreach (KeyValuePair<string, ProducingItemController> pair in producer.ProducingItems)
+            foreach (var pair in producer.ProducingItems)
             {
                 ProducingItemController live = pair.Value;
                 if (live == null || !isQueueableScheme(producer, pair.Key))
@@ -865,9 +965,9 @@ namespace CraftQueue
             List<object> productions,
             HashSet<string> seenRuns,
             ItemsProducerBase producer,
-            Dictionary<string, ProductionData> snapshot)
+            ProductionSnapshot snapshot)
         {
-            foreach (KeyValuePair<string, ProducingItemController> pair in producer._errorItems)
+            foreach (var pair in producer._errorItems)
             {
                 if (pair.Value == null || !isQueueableScheme(producer, pair.Key))
                     continue;
@@ -933,7 +1033,7 @@ namespace CraftQueue
         }
 
         private static ProductionData lookupSnapshot(
-            Dictionary<string, ProductionData> snapshot,
+            ProductionSnapshot snapshot,
             string recipeId)
         {
             ProductionData entry = null;
@@ -943,7 +1043,7 @@ namespace CraftQueue
         }
 
         private static int snapshotTotal(
-            Dictionary<string, ProductionData> snapshot,
+            ProductionSnapshot snapshot,
             string recipeId,
             int liveTotal)
         {
@@ -951,7 +1051,7 @@ namespace CraftQueue
             return entry == null ? liveTotal : Math.Max(liveTotal, Math.Max(0, entry.ProductionTime));
         }
 
-        private static Dictionary<string, ProductionData> getProfileProductionSnapshot(HideoutRepresentation hideout)
+        private static ProductionSnapshot getProfileProductionSnapshot(HideoutRepresentation hideout)
         {
             if (hideout == null
                 || hideout._session == null
@@ -967,7 +1067,7 @@ namespace CraftQueue
             if (hideout == null || hideout.ProductionController == null || hideout.ProductionController._areaProducers == null)
                 return recipeIds.ToList();
 
-            foreach (List<ItemsProducerBase> producers in hideout.ProductionController._areaProducers.Values)
+            foreach (var producers in hideout.ProductionController._areaProducers.Values)
             {
                 if (producers == null)
                     continue;
@@ -1030,7 +1130,7 @@ namespace CraftQueue
 
             queuedPlans.Add(new PlannedScheme((int)candidateProducer.AreaType, candidateScheme, false));
 
-            List<Item> stashItems = hideout.AllStashItems
+            List<Item> stashItems = allStashItems(hideout)
                 .Where(isUsableRequirementItem)
                 .ToList();
             if (!validateConsumables(stashItems, queuedPlans, out error))
@@ -1050,7 +1150,7 @@ namespace CraftQueue
             error = null;
             var remainingByItem = stashItems.ToDictionary(item => item.Id, item => item.StackObjectsCount, StringComparer.Ordinal);
             List<ItemRequirement> requirements = queuedPlans
-                .SelectMany(plan => plan.Scheme.RequiredItems)
+                .SelectMany(plan => requiredItems(plan.Scheme))
                 .Where(requirement => !(requirement is ToolRequirement))
                 .OrderBy(requirement => stashItems.Count(requirement.IsSuitableItem))
                 .ToList();
@@ -1091,7 +1191,7 @@ namespace CraftQueue
         {
             error = null;
             var requirementsByTemplate = plans
-                .SelectMany(plan => plan.Scheme.RequiredItems.OfType<ToolRequirement>())
+                .SelectMany(plan => requiredItems(plan.Scheme).OfType<ToolRequirement>())
                 .GroupBy(requirement => requirement.TemplateId)
                 .ToDictionary(group => group.Key, group => group.Cast<ItemRequirement>().ToList(), StringComparer.Ordinal);
 
@@ -1106,7 +1206,7 @@ namespace CraftQueue
                     requiredByArea[plan.AreaType] = areaRequirements;
                 }
 
-                foreach (ToolRequirement requirement in plan.Scheme.RequiredItems.OfType<ToolRequirement>())
+                foreach (ToolRequirement requirement in requiredItems(plan.Scheme).OfType<ToolRequirement>())
                 {
                     int count = Math.Max(1, requirement.IntCount);
                     int existing;
@@ -1154,7 +1254,7 @@ namespace CraftQueue
                 || hideout.ProductionController._areaProducers == null)
                 return plans;
 
-            foreach (List<ItemsProducerBase> producers in hideout.ProductionController._areaProducers.Values)
+            foreach (var producers in hideout.ProductionController._areaProducers.Values)
             {
                 if (producers == null)
                     continue;
@@ -1184,7 +1284,7 @@ namespace CraftQueue
                 && hideout.ProductionController != null
                 && hideout.ProductionController._areaProducers != null)
             {
-                foreach (List<ItemsProducerBase> producers in hideout.ProductionController._areaProducers.Values)
+                foreach (var producers in hideout.ProductionController._areaProducers.Values)
                 {
                     if (producers == null)
                         continue;
@@ -1220,9 +1320,9 @@ namespace CraftQueue
             tools = new List<ItemToHandover>();
             error = null;
 
-            List<Item> stashItems = hideout.AllStashItems.Where(isUsableRequirementItem).ToList();
+            List<Item> stashItems = allStashItems(hideout).Where(isUsableRequirementItem).ToList();
             var usedCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (ItemRequirement requirement in scheme.RequiredItems)
+            foreach (ItemRequirement requirement in requiredItems(scheme))
             {
                 int remaining = Math.Max(1, requirement.IntCount);
                 foreach (Item item in candidatesToSpend(stashItems, requirement))
@@ -1297,6 +1397,14 @@ namespace CraftQueue
                 this.commandResults.Remove(commandId);
             }
         }
+        private static string firstLine(string message)
+        {
+            if (string.IsNullOrEmpty(message))
+                return message;
+
+            int lineEnd = message.IndexOfAny(new[] { '\r', '\n' });
+            return lineEnd < 0 ? message : message.Substring(0, lineEnd);
+        }
 
         private static bool matchesWireEnum(string value, string name, int legacyValue)
         {
@@ -1311,7 +1419,7 @@ namespace CraftQueue
             string path,
             object payload)
         {
-            byte[] body = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(payload));
+            byte[] body = Encoding.UTF8.GetBytes(toJson(payload));
             string hostHeader = host.Contains(":") ? "[" + host + "]" : host;
             byte[] headers = Encoding.ASCII.GetBytes(
                 "POST " + path + " HTTP/1.1\r\n"
@@ -1381,8 +1489,7 @@ namespace CraftQueue
                 this.Logger.LogWarning("the web link is not available yet; the server has not answered.");
                 try
                 {
-                    NotificationManager.DisplayMessageNotification(
-                        "CraftQueue is still connecting to the server - try again in a moment.");
+                    notify("CraftQueue is still connecting to the server - try again in a moment.");
                 }
                 catch
                 {
@@ -1433,8 +1540,7 @@ namespace CraftQueue
             {
                 try
                 {
-                    NotificationManager.DisplayMessageNotification(
-                        "the overlay is starting - one moment...");
+                    notify("the overlay is starting - one moment...");
                 }
                 catch
                 {
@@ -1473,7 +1579,7 @@ namespace CraftQueue
             }
         }
 
-        private void OnDestroy()
+        internal void DriverDestroy()
         {
             if (CraftQueue.UI.WebOverlayGate.IsUsable)
                 CraftQueue.UI.WebOverlayGate.Shutdown();
@@ -1500,9 +1606,88 @@ namespace CraftQueue
 
         private static async Task<string> postSptApi(string path, object payload)
         {
-            byte[] request = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(payload));
+            byte[] request = Encoding.UTF8.GetBytes(toJson(payload));
             byte[] response = await RequestHandler.HttpClient.PutAsync(path, request);
             return Encoding.UTF8.GetString(response);
+        }
+        private static readonly JsonSerializerOptions jsonOptions = createJsonOptions();
+
+        private static JsonSerializerOptions createJsonOptions()
+        {
+            var options = new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true,
+                NumberHandling = JsonNumberHandling.AllowReadingFromString
+            };
+            options.Converters.Add(new LenientStringConverter());
+            return options;
+        }
+
+        private static string toJson(object value)
+        {
+            return value == null ? "null" : JsonSerializer.Serialize(value, value.GetType(), jsonOptions);
+        }
+
+        private static T fromJson<T>(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                if (default(T) == null)
+                    return default(T);
+                throw new InvalidDataException("The CraftQueue server sent an empty answer.");
+            }
+
+            return JsonSerializer.Deserialize<T>(json, jsonOptions);
+        }
+
+        private sealed class LenientStringConverter : JsonConverter<string>
+        {
+            public override string Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+            {
+                switch (reader.TokenType)
+                {
+                    case JsonTokenType.String:
+                        return reader.GetString();
+                    case JsonTokenType.Number:
+                        return Encoding.UTF8.GetString(reader.ValueSpan);
+                    case JsonTokenType.True:
+                        return "True";
+                    case JsonTokenType.False:
+                        return "False";
+                    default:
+                        throw new JsonException("Expected a string but found " + reader.TokenType + ".");
+                }
+            }
+
+            public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
+            {
+                writer.WriteStringValue(value);
+            }
+        }
+
+        private static Il2CppSystem.Collections.Generic.List<ItemToHandover> forGame(IEnumerable<ItemToHandover> items)
+        {
+            return items.ToIl2CppList();
+        }
+
+        private static Task<T> managed<T>(Il2CppSystem.Threading.Tasks.Task<T> task)
+        {
+            return task.AsManaged();
+        }
+
+        private static List<Item> allStashItems(HideoutRepresentation hideout)
+        {
+            return hideout.AllStashItems.ToManagedList();
+        }
+
+        private static List<ItemRequirement> requiredItems(BaseHideoutScheme scheme)
+        {
+            return scheme.RequiredItems.ToManagedList();
+        }
+
+        private static void notify(string message)
+        {
+            NotificationManager.DisplaySingletonNotification(message, ENotificationDurationType.Default);
         }
 
         private sealed class UnauthorizedChannelException : Exception

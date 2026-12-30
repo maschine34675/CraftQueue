@@ -6,7 +6,7 @@ namespace CraftQueue.UI
     internal static class WebOverlayGate
     {
         public const string LibraryGuid = "com.anvil.weboverlay";
-        public static readonly Version MinimumVersion = new Version(1, 7, 0);
+        public static readonly Version MinimumVersion = new Version(1, 15, 0);
 
         private static readonly Version ClickThroughSince = new Version(1, 8, 8);
 
@@ -24,9 +24,9 @@ namespace CraftQueue.UI
                 if (loaded == null)
                 {
                     BepInEx.PluginInfo info;
-                    loaded = BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue(LibraryGuid, out info);
+                    loaded = BepInEx.Unity.IL2CPP.IL2CPPChainloader.Instance.Plugins.TryGetValue(LibraryGuid, out info);
                     if (loaded.Value && info != null && info.Metadata != null)
-                        foundVersion = info.Metadata.Version;
+                        foundVersion = new Version(info.Metadata.Version.Major, info.Metadata.Version.Minor, info.Metadata.Version.Patch);
                 }
                 return loaded.Value;
             }
@@ -59,7 +59,8 @@ namespace CraftQueue.UI
                 {
                     CloseKeys = closeKeys,
                     Frame = showFrame,
-                    FreeCursorWhileShown = true
+                    FreeCursorWhileShown = true,
+                    DispatchOnMainThread = true,
                 };
                 if (foundVersion >= ClickThroughSince)
                     letTheMouseThrough(options);
@@ -88,7 +89,7 @@ namespace CraftQueue.UI
                         return;
                     try
                     {
-                        System.Diagnostics.Process.Start(url);
+                        UnityEngine.Application.OpenURL(url);
                     }
                     catch
                     {

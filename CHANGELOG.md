@@ -1,21 +1,58 @@
 # Changelog
 
 All notable changes to CraftQueue, newest first. Dates are the Forge release
-dates. Versions are written for players; the technical detail lives in the
-commit messages and in `PROJECT-HANDOFF.md`.
+dates. Versions are written for players.
 
-CraftQueue runs in two lines: **2.x targets SPT 4.1**, **1.2.x targets SPT
-4.0.13**. The 4.0 line is frozen and only touched for serious bugs.
+CraftQueue runs in three lines: **3.x targets SPT 5.0**, **2.x targets SPT 4.1**,
+**1.2.x targets SPT 4.0.13**. The 4.0 line is frozen and only touched for serious
+bugs; no further 4.1 releases are planned.
 
 ## [Unreleased]
 
-## [2.4.3]
+## [3.0.0]
 
 ### Forge version notes
-- If the queue gets stuck because the game or the server stops answering, CraftQueue now writes a warning to the BepInEx log after 60 seconds that names the step it is waiting on, and a note once it continues. That log line shows where the problem is, for example when another mod blocks the game's connection to the server.
+- CraftQueue for SPT 5.0. Everything works as in 2.5.0: the queue, scav case runs, the web page, the in-game overlay and the raid handover.
+- The in-game overlay needs Anvil-WebOverlay 1.15.0 or newer.
+- The F12 menu shows readable names for the five settings. Your saved settings are kept.
+- Not tested with Fika 3.0 yet.
 
 ### Added
+- Builds for SPT 5.0 (`Spt50\Client`, `Spt50\Server`, `Spt50\Tests`, symbol `SPT50`), from the sources in `CraftQueue.Client`, `CraftQueue.Server` and `CraftQueue.Shared`. The release archive is `maschine-CraftQueue-<version>-SPT5.0.zip`.
+- Mounted guns, which SPT 5.0 files under a class of their own, are listed under "Weapons".
+
+### Changed
+- F12 menu: the entries are named "Open Web Interface", "Open In External Browser", "Show As In-Game Overlay", "Show Window Title Bar" and "Show Menu Bar Button", in that order. The keys in the `.cfg` file are unchanged.
+- An error text EFT hands back for a refused start or command is cut after its first line. On SPT 5.0 such a text carries the whole native stack trace.
+- The client talks JSON through System.Text.Json (the game's own JSON library is not usable from a plugin there), the plugin is driven by a small component because the plugin class no longer receives Unity's update calls, and the overlay's events arrive on Unity's thread.
+
+### Removed
+- The SPT 4.1 projects and their release script.
+
+### Notes
+- Tested in the game on SPT 5.0.1: enqueue ×3 with a refused copy, start, collect, the next entry moving up, a recipe with a tool, abort with the tool returned, a scav case run, the handover to the server during a raid and back, the menu bar button, F9 and the overlay. Not run: the "slowed" note with the generator off, exclusive fullscreen, a game without Anvil-WebOverlay (checked on the built file only), Fika.
+
+## [2.5.0]
+
+### Forge version notes
+- New: queue a recipe ×3, ×5 or ×10 with one click (selector next to Refresh). Copies you cannot afford are refused; scav case runs stay one at a time.
+- New: "Queue again" on running and queued crafts.
+- Crafts at stations without power now show "slowed, the generator is off" – they run at 7 % speed, also while the game is closed.
+- Entries waiting for materials retry as soon as a finished craft is collected.
+- The water collector's ordinary crafts can be queued; the notes wrongly said otherwise.
+- The BepInEx log now names the cause when a finished craft can't be collected or the queue stalls.
+
+### Added
+- Queue several (#103): a selector (×1/×3/×5/×10, remembered in the browser) and "Queue again" on active and queued crafts. The page sends that many ordinary enqueue requests in a row and stops at the first immediate refusal; EFT validates each copy against the stash and everything queued before it. One banner sums the outcome up ("3 of 5 queued, 2 refused: …"); a request EFT never answers no longer leaves it waiting. Scav case runs ignore the multiplier. The message for too many pending commands is clearer.
+- "Slowed" hint (#102): `ActiveProductionView.Slowed`. The server view derives it from its own rate (between 0 and 1); a connected client reports a rate of 1 because EFT folds the slowdown into its estimate, so there the station's `CanStart` (false exactly when it needs power and the generator is off) decides. Scav case never.
+- Logging of failed collections (#102): `GetProducedItems` only answers true or false. Each failure is logged at debug level, one warning per recipe after the third in a row (most likely no stash space), and an info line once it is collected after that.
 - A stall warning in the client. One queue cycle (collect, poll, web commands, start) runs at a time, and EFT's own hideout calls as well as SPT's backend route have no deadline of CraftQueue's: SPT's client allows 100 s per try, with retries. A call that never returns paused the queue without a trace. After 60 s the client now logs a warning with the current step (for example "waiting for the game to hand over the finished craft …") and an info line with the duration once the cycle finishes. Behaviour is unchanged otherwise: the waiting cycle is not abandoned, since a second cycle beside it could start the same craft twice.
+
+### Changed
+- Material waits are released on stock growth (#104): an entry refused for missing items carries `awaitingMaterials`; a collection through SPT's `HideoutCallbacks.TakeProduction` (new postfix) or by the raid executor takes such entries out of their backoff and starts their attempt count over. Waits for other reasons keep their backoff.
+
+### Fixed
+- README, Forge page and code comments said the water collector is not queued. Only its continuous filter run is excluded; its three ordinary recipes have always been queueable.
 
 ## [2.4.2]
 
@@ -231,6 +268,13 @@ First public release.
 - Works around a vanilla SPT 4.0.13 server bug that crashed every hideout craft
   cancellation.
 
+[3.0.0]: https://github.com/maschine34675/CraftQueue/releases/tag/v3.0.0
+[2.5.0]: https://github.com/maschine34675/CraftQueue/releases/tag/v2.5.0
+[2.4.2]: https://github.com/maschine34675/CraftQueue/releases/tag/v2.4.2
+[2.4.1]: https://github.com/maschine34675/CraftQueue/releases/tag/v2.4.1
+[2.4.0]: https://github.com/maschine34675/CraftQueue/releases/tag/v2.4.0
+[2.3.0]: https://github.com/maschine34675/CraftQueue/releases/tag/v2.3.0
+[2.2.1]: https://github.com/maschine34675/CraftQueue/releases/tag/v2.2.1
 [2.0.4]: https://github.com/maschine34675/CraftQueue/releases/tag/v2.0.4
 [2.2.0]: https://github.com/maschine34675/CraftQueue/releases/tag/v2.2.0
 [2.1.0]: https://github.com/maschine34675/CraftQueue/releases/tag/v2.1.0

@@ -11,16 +11,17 @@ public sealed class VersionConsistencyTests
     public void ProjectAndMetadataVersionsStaySynchronized()
     {
         string repositoryRoot = findRepositoryRoot();
-        XDocument serverProject = XDocument.Load(Path.Combine(repositoryRoot, "CraftQueue.Server", "CraftQueue.Server.csproj"));
-        XDocument clientProject = XDocument.Load(Path.Combine(repositoryRoot, "CraftQueue.Client", "CraftQueue.Client.csproj"));
+        XDocument serverProject = XDocument.Load(Path.Combine(repositoryRoot, "Spt50", "Server", "CraftQueue50.Server.csproj"));
+        XDocument clientProject = XDocument.Load(Path.Combine(repositoryRoot, "Spt50", "Client", "CraftQueue50.Client.csproj"));
+        Assert.Contains("ReadAllText('$(ProtocolFile)')", elementValue(serverProject, "Version"));
+        Assert.Contains("ReadAllText('$(ProtocolFile)')", elementValue(clientProject, "Version"));
+        Assert.Equal($"{CraftQueueProtocol.Version}.0", typeof(ModMetadata).Assembly.GetName().Version?.ToString());
 
-        Assert.Equal(CraftQueueProtocol.Version, elementValue(serverProject, "Version"));
-        Assert.Equal(CraftQueueProtocol.Version, elementValue(clientProject, "Version"));
-
+        const string PackagePrefix = "SPTushonka.";
         string[] sptPackageVersions = serverProject
             .Descendants()
             .Where(element => element.Name.LocalName == "PackageReference"
-                && ((string?)element.Attribute("Include"))?.StartsWith("SPTarkov.", StringComparison.Ordinal) == true)
+                && ((string?)element.Attribute("Include"))?.StartsWith(PackagePrefix, StringComparison.Ordinal) == true)
             .Select(element => (string?)element.Attribute("Version"))
             .Where(version => version != null)
             .Cast<string>()

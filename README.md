@@ -2,28 +2,31 @@
 
 CraftQueue moves normal SPT hideout crafting into a central, local web interface. Crafts can be queued across stations, monitored, retried and cancelled without opening each hideout area.
 
-Version 1.1.0 targets SPT 4.0.13. Both parts must be installed: the BepInEx client plugin and the server mod.
+Version 3.0.0 targets SPT 5.0. For SPT 4.1 use version 2.5.0, for SPT 4.0.13 version 1.2.2. Both parts must be installed: the BepInEx client plugin and the server mod.
 
 ## Features
 
 - Queue any number of crafts per station; each station works through its queue in order, across all stations in parallel.
+- Queue a recipe **several times with one click** (×1, ×3, ×5 or ×10, chosen next to Refresh), and **queue again** straight from a running or queued craft. Copies you cannot afford are refused, and the banner says how many went in. Scav case runs are always queued one at a time.
+- An entry that waits for missing materials is retried as soon as a finished craft is collected, so one craft can feed the next.
 - **Scav case runs** can be queued like crafts: the 2,500 / 15,000 / 95,000 rouble, moonshine and intelligence folder cases. CraftQueue starts the next run as soon as the case is free and collects the loot. Elite Charisma's discount on the rouble cases is applied.
 - With the Crafting skill at elite, each ordinary station runs **two crafts at once** and the queue fills both slots. The same recipe never runs twice at a time: if the next entry is a craft that is already running, the one behind it takes the free slot. A craft whose tool is inside the running craft waits for it.
 - Finished crafts are collected automatically and the next queued craft starts on its own - also **while you are in a raid**, where the server takes over the queue.
-- Live overview of every running craft with product names, icons, remaining time and a paused indicator when the generator is off. The view keeps working while EFT sits in a menu, loads, or is closed entirely (estimated from the saved profile).
+- Live overview of every running craft with product names, icons, remaining time, and a note when the generator is off: such crafts run at 7 % speed ("slowed") or, for the few that need power the whole time, stop ("paused"). The view keeps working while EFT sits in a menu, loads, or is closed entirely (estimated from the saved profile).
 - Full recipe browser with search by product, requirement, category or station - showing exactly the recipes your profile has unlocked.
 - Cancelling a running craft returns its **tools** to the stash (vanilla would silently destroy them). If the stash has no room for them, the cancel is refused instead. Ingredients stay consumed, as in vanilla.
 - Every entry states how many items the craft yields, in the browser, the queue and on running crafts.
 - The recipe browser shows what a craft is worth: estimated material cost, sale value of the yield, profit, and profit per hour of craft time - with sort orders for both. Prices are rough market estimates (flea, falling back to the handbook); tools are not counted as cost because the craft returns them.
 - Crafts spend **plain materials before found-in-raid ones** when either would satisfy a requirement, so the FiR items quests ask for stay in the stash. Recipes that explicitly require found-in-raid materials are unaffected.
 - Queue entries survive server restarts. Interrupted starts become a visible `Needs Review` entry instead of a silent duplicate or loss.
-- Press **F9** in game to open your personal web link in the default browser.
+- Press **F9** in game to open your personal web interface: as a window over the game when Anvil-WebOverlay is installed, otherwise in the default browser.
 
-CraftQueue also repairs a vanilla SPT 4.0.13 defect that makes every hideout craft cancellation crash server-side (a request-deserialization bug); the fix disables itself automatically once SPT resolves it.
+CraftQueue also repairs a vanilla SPT defect in craft cancellation: cancelling a craft the profile no longer lists fails server-side instead of being answered with SPT's own "craft not found" warning.
 
 ## Limitations
 
-- Continuous productions (water collector, bitcoin farm) and the cultist circle are not queueable and are left untouched.
+- The bitcoin farm, the water collector's continuous water filter run and the cultist circle are not queueable and are left untouched. The water collector's ordinary crafts (bottled water, water rations, Aquamari) are queued like any other craft; like every station that uses power, they only start while the generator is running.
+- If a finished craft cannot be collected - usually because the stash is full - it stays at its station and is retried every minute; after three failed attempts the BepInEx log says so.
 - A scav case run whose loot does not fit into the stash stays uncollected and keeps its slot until you make room and collect it.
 - A running scav case cannot be aborted, as in the game itself.
 - Outside raids the queue advances only while EFT is running, because all inventory changes go through the real client (see the safety model below). Crafts that finish while EFT is closed are collected at the next start.
@@ -95,7 +98,7 @@ Access is protected by two kinds of tokens:
 
 Press **F9** in game to open your personal interface, or click the **CRAFT QUEUE** button in the bottom menu bar next to HIDEOUT (removable via `Show menu bar button`). By default the interface appears as a window over the game; **left Shift+F9** opens it in the external browser instead (its own configurable shortcut). Close the overlay with **F9** or **Escape** while it is focused, with its close button, or by clicking back into the game and pressing F9 again. The window can be moved and resized like any other, and its title bar can be turned off entirely (`Show window title bar`). All keys and the overlay behaviour live in the BepInEx configuration (`Web Interface`). Tokens are minted per server start; the F9 key and the logs always carry the current link.
 
-The overlay is provided by the **[Anvil-WebOverlay](https://github.com/maschine34675/WebOverlay)** library, an optional dependency: install it alongside CraftQueue to get the in-game window. Without the library - or without the Microsoft WebView2 runtime it needs (current Windows 10 and 11 installations already include it), or in exclusive fullscreen, where a window over the game would minimise it - CraftQueue silently uses the external browser instead. Run the game in borderless windowed mode for the overlay.
+The overlay is provided by the **[Anvil-WebOverlay](https://github.com/maschine34675/WebOverlay)** library (version 1.15.0 or newer on SPT 5.0), an optional dependency: install it alongside CraftQueue to get the in-game window. Without the library - or without the Microsoft WebView2 runtime it needs (current Windows 10 and 11 installations already include it), or in exclusive fullscreen, where a window over the game would minimise it - CraftQueue silently uses the external browser instead. Run the game in borderless windowed mode for the overlay.
 
 ## Mod compatibility
 
@@ -104,7 +107,7 @@ The overlay is provided by the **[Anvil-WebOverlay](https://github.com/maschine3
 
 ## Co-op (Fika)
 
-Fika compatibility is verified in a live co-op session: every player gets their own profile-scoped link, queues are strictly per profile, and the plugin is fully inert on a headless host. A raid whose end is never reported (crashed client, headless) is released from server handover automatically after a generous timeout.
+Fika compatibility was verified in a live co-op session on SPT 4.x; with Fika 3.0 on SPT 5.0 it has not been tested yet. Every player gets their own profile-scoped link, queues are strictly per profile, and the plugin is fully inert on a headless host. A raid whose end is never reported (crashed client, headless) is released from server handover automatically after a generous timeout.
 
 ### Playing with friends (Fika or a shared server)
 
@@ -121,46 +124,29 @@ Release history in [CHANGELOG.md](CHANGELOG.md).
 
 ## Building
 
+The projects under `Spt50` build the mod for SPT 5.0 from the sources in `CraftQueue.Client`,
+`CraftQueue.Server`, `CraftQueue.Shared` and `CraftQueue.Tests`. The client project needs an SPT 5.0
+installation with Anvil-WebOverlay (`SPT50Path`, by default `..\..\..\SPT50` seen from the repository;
+pass `-p:SPT50Path=C:\Path\To\SPT` for another one).
+
 Build and test with:
 
 ```powershell
 dotnet build CraftQueue.slnx -c Release
-dotnet test CraftQueue.Tests\CraftQueue.Tests.csproj -c Release
+dotnet test Spt50\Tests\CraftQueue50.Tests.csproj -c Release
 ```
 
-An ordinary build deploys. Both projects default `DeployToSpt` to `true` and derive `SptRoot`
-from the repository's own location, which assumes the working copy sits at
-`<SPT install>\Development\CraftQueue`. The client assembly is copied to
-`<SptRoot>\BepInEx\plugins`, the server assembly and its config to
-`<SptRoot>\SPT_Runtime\user\mods\CraftQueue`. The build never terminates EFT, so close the
-game and the SPT server yourself before building; otherwise the copy hits a file the running
-process holds open.
+A Release build of the client project also builds the server mod and writes the release archive
+`artifacts\maschine-CraftQueue-<version>-SPT5.0.zip`.
 
-To build without writing into any installation:
+A build writes nothing into the installation unless asked:
 
 ```powershell
-dotnet build CraftQueue.slnx -c Release -p:DeployToSpt=false
+dotnet build Spt50\Client\CraftQueue50.Client.csproj -c Release -p:Deploy50=true
 ```
 
-To deploy into an installation somewhere else, pass an absolute path:
-
-```powershell
-dotnet build CraftQueue.slnx -c Release -p:SptRoot=C:\Path\To\SPT
-```
-
-`SptRoot` must contain `EscapeFromTarkov.exe` or the build stops with an error, so a mistyped
-or drive-relative path cannot quietly deploy into the source tree. An existing server config
-is left alone unless you pass `-p:OverwriteSptConfig=true`.
-
-Note that MSBuild skips a project that is already up to date, and skipping the project skips
-the deployment with it. After changing nothing but the target installation, force the copy
-with `-t:Rebuild`.
-
-Create a clean release archive with:
-
-```powershell
-.\scripts\New-ReleasePackage.ps1
-```
+Close the game and the SPT server first, or the copy hits a file the running process holds open.
+An existing server config in the installation is never overwritten.
 
 ### The menu bar icon
 

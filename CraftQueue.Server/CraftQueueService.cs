@@ -306,6 +306,7 @@ namespace CraftQueue.Server
                     entry.LeaseUntil = now + StartConfirmationSeconds;
                     entry.RetryAt = null;
                     entry.LastError = null;
+                    entry.AwaitingMaterials = false;
                     entry.DeferralCount = 0;
                     if (GetRecipeById(entry.RecipeId) is RecipeInfo startedRecipe)
                         runtime.AreaStartedAt[startedRecipe.AreaType] = now;
@@ -315,6 +316,7 @@ namespace CraftQueue.Server
                     entry.Status = QueueEntryStatus.NeedsReview;
                     entry.LeaseUntil = null;
                     entry.RetryAt = null;
+                    entry.AwaitingMaterials = false;
                     entry.LastError = sanitizeError(acknowledgement.Error)
                         ?? "The recipe is no longer available for this profile.";
                 }
@@ -322,6 +324,7 @@ namespace CraftQueue.Server
                 {
                     entry.Status = QueueEntryStatus.Queued;
                     entry.LeaseUntil = null;
+                    entry.AwaitingMaterials = isMaterialShortage(acknowledgement.ErrorCode);
                     if (isEnvironmentalFailure(acknowledgement.ErrorCode) && entry.DeferralCount < MaximumFastDeferrals)
                     {
                         entry.DeferralCount++;
@@ -356,6 +359,23 @@ namespace CraftQueue.Server
             }
 
             return confirmed;
+        }
+        public void NotifyStockGrown(MongoId sessionId)
+        {
+            SessionRuntime runtime = getRuntime(sessionId);
+            lock (runtime.Sync)
+            {
+                CraftQueueData data = craftQueueStore.Get(sessionId);
+                int released = releaseMaterialWaits(data, unixNow());
+                if (released == 0)
+                    return;
+
+                craftQueueStore.Set(sessionId);
+                logger.LogDebug(
+                    "[CraftQueue] A craft was collected for profile {ProfileId}; {Count} entries waiting for materials are retried now.",
+                    sessionId,
+                    released);
+            }
         }
 
         private bool confirmStartedEntry(MongoId sessionId, string recipeId, RecipeInfo recipe)
@@ -844,6 +864,7 @@ namespace CraftQueue.Server
                 entry.LeaseUntil = null;
                 entry.RetryAt = null;
                 entry.LastError = null;
+                entry.AwaitingMaterials = false;
                 entry.AttemptCount = 0;
                 entry.DeferralCount = 0;
                 entry.UpdatedAt = unixNow();
@@ -872,9 +893,12 @@ namespace CraftQueue.Server
                 bool profileView = false;
                 if (online && !runtime.InRaid)
                 {
-                    active = runtime.Telemetry!.Productions.Select(production =>
+                    ClientTelemetrySnapshot telemetry = runtime.Telemetry!;
+                    HashSet<HideoutAreas> needPower = getStationsNeedingPower();
+                    active = telemetry.Productions.Select(production =>
                     {
                         RecipeInfo? recipe = GetRecipeById(production.RecipeId);
+                        telemetry.AreaSlots.TryGetValue(production.AreaType, out AreaSlotTelemetry? slot);
                         return new ActiveProductionView
                         {
                             RecipeId = production.RecipeId,
@@ -883,6 +907,11 @@ namespace CraftQueue.Server
                             TimeLeft = production.TimeLeft,
                             ProductionTime = production.ProductionTime,
                             ProgressRate = production.ProgressRate,
+                            Slowed = slowedByPowerFromTelemetry(
+                                production.ProgressRate,
+                                recipe?.IsScavCase == true,
+                                needPower.Contains((HideoutAreas)production.AreaType),
+                                slot),
                             InstanceId = production.InstanceId
                         };
                     }).ToList();
@@ -1117,9 +1146,9 @@ namespace CraftQueue.Server
 
                 hash = fold(hash, recipe.Id.GetHashCode());
                 hash = fold(hash, recipe.EndProduct.GetHashCode());
-                hash = fold(hash, (int)(recipe.ProductionTime ?? 0));
-                hash = fold(hash, recipe.Count ?? 0);
-                hash = fold(hash, recipe.AreaType.HasValue ? (int)recipe.AreaType.Value : -1);
+                hash = fold(hash, (int)orZero(recipe.ProductionTime));
+                hash = fold(hash, orDefault(recipe.Count, 0));
+                hash = fold(hash, areaTypeOr(recipe.AreaType, -1));
                 hash = fold(hash, recipe.Continuous == true ? 1 : 0);
                 hash = fold(hash, recipe.Locked == true ? 1 : 0);
 
@@ -1148,6 +1177,30 @@ namespace CraftQueue.Server
         {
             return unchecked(hash * 31 + value);
         }
+        private static double orZero(double? value)
+        {
+            return value ?? 0;
+        }
+
+        private static int orDefault(int? value, int fallback)
+        {
+            return value ?? fallback;
+        }
+
+        private static bool isTrue(bool? value)
+        {
+            return value ?? false;
+        }
+
+        private static bool hasAreaType(HideoutAreas? areaType)
+        {
+            return areaType.HasValue;
+        }
+
+        private static int areaTypeOr(HideoutAreas? areaType, int fallback)
+        {
+            return areaType.HasValue ? (int)areaType.Value : fallback;
+        }
         internal static long scavRecipeFingerprint(List<ScavRecipe>? recipes)
         {
             if (recipes == null)
@@ -1161,7 +1214,7 @@ namespace CraftQueue.Server
                     continue;
 
                 hash = fold(hash, recipe.Id.GetHashCode());
-                hash = fold(hash, (int)(recipe.ProductionTime ?? 0));
+                hash = fold(hash, (int)orZero(recipe.ProductionTime));
                 List<Requirement>? requirements = recipe.Requirements;
                 if (requirements == null)
                     continue;
@@ -1281,7 +1334,7 @@ namespace CraftQueue.Server
 
                     foreach (HideoutProduction recipe in recipes)
                     {
-                        if (recipe.Continuous == true || recipe.EndProduct == default || recipe.Id == default || !recipe.AreaType.HasValue)
+                        if (recipe.Continuous == true || recipe.EndProduct == default || recipe.Id == default || !hasAreaType(recipe.AreaType))
                             continue;
 
                         var requirements = new List<RecipeRequirement>();
@@ -1314,14 +1367,14 @@ namespace CraftQueue.Server
                             result[category] = categoryRecipes;
                         }
 
-                        int productCount = Math.Max(1, recipe.Count ?? 1);
-                        int productionTime = (int)(recipe.ProductionTime ?? 0);
+                        int productCount = Math.Max(1, orDefault(recipe.Count, 1));
+                        int productionTime = (int)orZero(recipe.ProductionTime);
                         var info = new RecipeInfo
                         {
                             RecipeId = recipe.Id.ToString(),
                             EndProduct = recipe.EndProduct.ToString(),
                             ProductName = getItemName(recipe.EndProduct),
-                            AreaType = (int)recipe.AreaType.Value,
+                            AreaType = areaTypeOr(recipe.AreaType, -1),
                             ProductionTime = productionTime,
                             Requirements = requirements,
                             ProductCount = productCount
@@ -1367,7 +1420,7 @@ namespace CraftQueue.Server
                             EndProduct = payment.TemplateId,
                             ProductName = scavCaseName(payment),
                             AreaType = (int)HideoutAreas.ScavCase,
-                            ProductionTime = (int)(scav.ProductionTime ?? 0),
+                            ProductionTime = (int)orZero(scav.ProductionTime),
                             Requirements = requirements,
                             ProductCount = 1,
                             IsScavCase = true,
@@ -1388,6 +1441,11 @@ namespace CraftQueue.Server
                             ProductionTime = scav.ProductionTime,
                             Requirements = scav.Requirements,
                             Continuous = false,
+                            IsEncoded = false,
+                            Locked = false,
+                            Count = 1,
+                            ProductionLimitCount = 0,
+                            IsCodeProduction = false,
                             NeedFuelForAllProductionTime = false
                         };
                         requirementSources[info.RecipeId] = sources;
@@ -1592,6 +1650,7 @@ namespace CraftQueue.Server
                 entry.LeaseUntil = null;
                 entry.RetryAt = null;
                 entry.LastError = null;
+                entry.AwaitingMaterials = false;
                 entry.UpdatedAt = now;
             }
 
@@ -1660,6 +1719,7 @@ namespace CraftQueue.Server
                     productions.Remove(productionId);
                     runtime.ProductionRetryAt.Remove(retryKey);
                     ledgerChanged |= settleCollectedRaidStarts(data, productionId.ToString(), production.StartTimestamp ?? 0);
+                    ledgerChanged |= releaseMaterialWaits(data, now) > 0;
                     changed = true;
                     logger.LogInformation(
                         "[CraftQueue] Collected completed production {RecipeId} on the server during a raid.",
@@ -1767,7 +1827,7 @@ namespace CraftQueue.Server
                             out string? error,
                             scavCase ? scavCaseCostFor(pmcData) : null))
                     {
-                        deferRaidEntry(entry, now, error ?? "The required items are not currently available.");
+                        deferRaidEntry(entry, now, error ?? "The required items are not currently available.", awaitingMaterials: true);
                         craftQueueStore.Set(sessionId);
                         changed = true;
                         break;
@@ -1776,6 +1836,7 @@ namespace CraftQueue.Server
                     entry.LeaseUntil = now + StartConfirmationSeconds;
                     entry.RetryAt = null;
                     entry.LastError = null;
+                    entry.AwaitingMaterials = false;
                     entry.AttemptCount++;
                     entry.UpdatedAt = now;
                     craftQueueStore.Set(sessionId);
@@ -1878,10 +1939,12 @@ namespace CraftQueue.Server
             QueuedProductionRequest entry,
             long now,
             string error,
-            bool incrementAttempt = true)
+            bool incrementAttempt = true,
+            bool awaitingMaterials = false)
         {
             if (incrementAttempt)
                 entry.AttemptCount++;
+            entry.AwaitingMaterials = awaitingMaterials;
             entry.Status = QueueEntryStatus.Queued;
             entry.LeaseUntil = null;
             entry.RetryAt = now + retryDelaySeconds(entry.AttemptCount);
@@ -1927,6 +1990,7 @@ namespace CraftQueue.Server
                     TimeLeft = rate > 0 ? toSafeInt(remainingCraftSeconds / rate) : toSafeInt(remainingCraftSeconds),
                     ProductionTime = toSafeInt(total),
                     ProgressRate = rate,
+                    Slowed = slowedByPowerFromRate(rate, recipe.IsScavCase),
                     InstanceId = productionId + ":" + (production.StartTimestamp ?? 0)
                 });
             }
@@ -1946,11 +2010,26 @@ namespace CraftQueue.Server
                 .FirstOrDefault(area => area.Type == HideoutAreas.Generator)?.Active == true;
             if (generatorOn)
                 return 1;
-            if (production.NeedFuelForAllProductionTime ?? recipe.NeedFuelForAllProductionTime ?? false)
+            if (production.NeedFuelForAllProductionTime ?? isTrue(recipe.NeedFuelForAllProductionTime))
                 return 0;
             bool needsFuel = hideoutTable.Areas?
                 .FirstOrDefault(area => area.Type == areaType)?.NeedsFuel == true;
             return needsFuel ? hideoutTable.Settings?.GeneratorSpeedWithoutFuel ?? 0 : 1;
+        }
+        internal static bool slowedByPowerFromRate(double rate, bool isScavCase)
+        {
+            return !isScavCase && rate > 0 && rate < 1;
+        }
+        internal static bool slowedByPowerFromTelemetry(
+            double reportedRate,
+            bool isScavCase,
+            bool stationNeedsPower,
+            AreaSlotTelemetry? slot)
+        {
+            return !isScavCase
+                && reportedRate > 0
+                && stationNeedsPower
+                && slot is { CanStart: false };
         }
         private double pendingProgress(PmcData pmcData, double rate, long now)
         {
@@ -2397,7 +2476,7 @@ namespace CraftQueue.Server
         {
             int pendingCount = runtime.Commands.Values.Count(command => command.Status != ClientCommandStatus.Completed);
             if (pendingCount >= MaximumPendingCommands)
-                return QueueOperationResult.Fail("Too many client commands are already pending.");
+                return QueueOperationResult.Fail($"Too many commands are still waiting for EFT (limit {MaximumPendingCommands}). Wait a moment and try again.");
 
             var command = new ClientCommand
             {
@@ -2431,6 +2510,31 @@ namespace CraftQueue.Server
         private static bool isEnvironmentalFailure(string? errorCode)
         {
             return errorCode is "area_busy" or "recipe_busy" or "generator_unavailable" or "executor_changed" or "station_not_built";
+        }
+        internal static bool isMaterialShortage(string? errorCode)
+        {
+            return errorCode is "requirements_unavailable";
+        }
+        internal static int releaseMaterialWaits(CraftQueueData data, long now)
+        {
+            int released = 0;
+            foreach (LinkedList<QueuedProductionRequest> queue in data.AreaQueues.Values)
+            {
+                foreach (QueuedProductionRequest entry in queue)
+                {
+                    if (!entry.AwaitingMaterials
+                        || entry.Status != QueueEntryStatus.Queued
+                        || !(entry.RetryAt > now))
+                        continue;
+
+                    entry.RetryAt = null;
+                    entry.AttemptCount = 0;
+                    entry.UpdatedAt = now;
+                    released++;
+                }
+            }
+
+            return released;
         }
 
         private static int retryDelaySeconds(int attemptCount)
@@ -2563,6 +2667,7 @@ namespace CraftQueue.Server
                 entry.LeaseUntil = now + ClaimLeaseSeconds;
                 entry.RetryAt = null;
                 entry.LastError = null;
+                entry.AwaitingMaterials = false;
                 entry.UpdatedAt = now;
                 changed = true;
                 return new QueueClaim
@@ -2791,6 +2896,7 @@ namespace CraftQueue.Server
                 entry.AttemptCount++;
                 entry.Status = QueueEntryStatus.Queued;
                 entry.LeaseUntil = null;
+                entry.AwaitingMaterials = false;
                 entry.RetryAt = now + retryDelaySeconds(entry.AttemptCount);
                 entry.LastError = "EFT did not start this craft in time; CraftQueue will retry it.";
                 entry.UpdatedAt = now;
@@ -2945,6 +3051,7 @@ namespace CraftQueue.Server
                 "5a341c4086f77401f2541505" => "Headwear",
                 "5447bedf4bdc2d87278b4568" => "Weapons",
                 "5447bed64bdc2d97278b4568" => "Weapons",
+                "6ae86457db4fb4804a063189" => "Weapons",
                 "5447b5cf4bdc2d65278b4567" => "Weapons",
                 "5447b5e04bdc2d62278b4567" => "Weapons",
                 "5447b5f14bdc2d61278b4567" => "Weapons",
@@ -3105,6 +3212,7 @@ namespace CraftQueue.Server
         public int TimeLeft { get; set; }
         public int ProductionTime { get; set; }
         public double ProgressRate { get; set; } = 1;
+        public bool Slowed { get; set; }
         public string InstanceId { get; set; } = "";
     }
 

@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The SPT 5.0 build of the server mod: the sources in CraftQueue.Server and CraftQueue.Shared, compiled
+       against the 5.0 server packages. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>CraftQueue.Server</RootNamespace>
+    <AssemblyName>maschine-CraftQueue.Server</AssemblyName>
+    <Authors>maschine</Authors>
+    <Company>https://github.com/maschine34675/CraftQueue</Company>
+    <RepoRoot>$(MSBuildThisFileDirectory)..\..\</RepoRoot>
+    <ServerSources>$(RepoRoot)CraftQueue.Server\</ServerSources>
+    <ProtocolFile>$(RepoRoot)CraftQueue.Shared\CraftQueueProtocol.cs</ProtocolFile>
+    <!-- One place for the version: the literal both sides are built from. -->
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(ProtocolFile)')), ' Version = &quot;(\d+\.\d+\.\d+)&quot;').Groups[1].Value)</Version>
+    <AssemblyVersion>$(Version)</AssemblyVersion>
+    <FileVersion>$(Version)</FileVersion>
+    <DefineConstants>$(DefineConstants);SPT50</DefineConstants>
+    <Configurations>Debug;Release</Configurations>
+    <SPTModType>Server</SPTModType>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <OutputType>Library</OutputType>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <EnableDefaultItems>false</EnableDefaultItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SPTushonka.Common" Version="5.0.0" ExcludeAssets="runtime" />
+    <PackageReference Include="SPTushonka.DI" Version="5.0.0" ExcludeAssets="runtime" />
+    <PackageReference Include="SPTushonka.Reflection" Version="5.0.0" ExcludeAssets="runtime" />
+    <PackageReference Include="SPTushonka.Server.Core" Version="5.0.0" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="$(RepoRoot)CraftQueue.Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+    <Compile Include="$(ServerSources)*.cs" Link="Server\%(Filename)%(Extension)" />
+    <Compile Include="$(ServerSources)Models\*.cs" Link="Server\Models\%(Filename)%(Extension)" />
+    <Compile Include="$(ServerSources)Patches\*.cs" Link="Server\Patches\%(Filename)%(Extension)" />
+    <Compile Include="$(ServerSources)Stores\*.cs" Link="Server\Stores\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

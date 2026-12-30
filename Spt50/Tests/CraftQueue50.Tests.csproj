@@ -1,11 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <!-- The tests in CraftQueue.Tests, run against the server mod. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);SPT50</DefineConstants>
+    <RepoRoot>$(MSBuildThisFileDirectory)..\..\</RepoRoot>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
 
   <ItemGroup>
@@ -15,14 +19,15 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <PackageReference Include="SPTarkov.Common" Version="4.1.0" />
-    <PackageReference Include="SPTarkov.DI" Version="4.1.0" />
-    <PackageReference Include="SPTarkov.Reflection" Version="4.1.0" />
-    <PackageReference Include="SPTarkov.Server.Core" Version="4.1.0" />
+    <PackageReference Include="SPTushonka.Common" Version="5.0.0" />
+    <PackageReference Include="SPTushonka.DI" Version="5.0.0" />
+    <PackageReference Include="SPTushonka.Reflection" Version="5.0.0" />
+    <PackageReference Include="SPTushonka.Server.Core" Version="5.0.0" />
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\CraftQueue.Server\CraftQueue.Server.csproj" />
+    <Compile Include="$(RepoRoot)CraftQueue.Tests\*.cs" Link="Tests\%(Filename)%(Extension)" />
+    <ProjectReference Include="..\Server\CraftQueue50.Server.csproj" />
   </ItemGroup>
 
 </Project>

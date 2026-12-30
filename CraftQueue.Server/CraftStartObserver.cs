@@ -51,6 +51,18 @@ namespace CraftQueue.Server
                     ex,
                     "[CraftQueue] Could not install the craft cancel fix; cancelling a craft may fail inside SPT until this is updated.");
             }
+            try
+            {
+                HideoutCollectStockPatch.Configure(craftQueueService, logger);
+                new HideoutCollectStockPatch().Enable();
+                logger.LogInformation("[CraftQueue] Installed the collect hook that retries entries waiting for materials.");
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(
+                    ex,
+                    "[CraftQueue] Could not install the collect hook; entries waiting for materials retry on their normal backoff.");
+            }
 
             return Task.CompletedTask;
         }
@@ -139,6 +151,43 @@ namespace CraftQueue.Server
             catch (Exception ex)
             {
                 logger?.LogError(ex, "[CraftQueue] Failed to reconcile a successful scav case start request.");
+            }
+        }
+    }
+    public sealed class HideoutCollectStockPatch : AbstractPatch
+    {
+        private static CraftQueueService? craftQueueService;
+        private static ILogger<CraftStartObserver>? logger;
+
+        public static void Configure(
+            CraftQueueService service,
+            ILogger<CraftStartObserver> observerLogger)
+        {
+            craftQueueService = service;
+            logger = observerLogger;
+        }
+
+        protected override MethodBase GetTargetMethod()
+        {
+            return typeof(HideoutCallbacks).GetMethod(
+                nameof(HideoutCallbacks.TakeProduction),
+                [
+                    typeof(SPTarkov.Server.Core.Models.Eft.Common.PmcData),
+                    typeof(HideoutTakeProductionRequestData),
+                    typeof(MongoId)
+                ])!;
+        }
+
+        [PatchPostfix]
+        public static void Postfix(MongoId sessionID)
+        {
+            try
+            {
+                craftQueueService?.NotifyStockGrown(sessionID);
+            }
+            catch (Exception ex)
+            {
+                logger?.LogError(ex, "[CraftQueue] Failed to retry queue entries waiting for materials.");
             }
         }
     }

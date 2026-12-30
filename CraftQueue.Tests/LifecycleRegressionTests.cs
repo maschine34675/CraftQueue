@@ -69,7 +69,8 @@ public sealed class LifecycleRegressionTests
     {
         string html = WebUI.BuildHtml("test-token");
 
-        Assert.Contains("pendingActionCommandId=result.success?(result.commandId||''):''", html);
+        Assert.Contains("pendingActionCommandIds.add(result.commandId)", html);
+        Assert.DoesNotContain("pendingActionCommandId=result", html);
         Assert.Contains("command.status!=='Completed'", html);
         Assert.Contains("Craft added to the queue.", html);
         Assert.Contains("state.raidAutomationActive", html);
@@ -252,6 +253,10 @@ public sealed class LifecycleRegressionTests
                 Count = 1,
                 Continuous = false,
                 Locked = false,
+                IsEncoded = false,
+                NeedFuelForAllProductionTime = false,
+                ProductionLimitCount = 0,
+                IsCodeProduction = false,
                 Requirements =
                 [
                     new Requirement { Type = "Item", TemplateId = material, Count = 2 },

@@ -3,7 +3,7 @@ using System.Reflection;
 using Comfort.Common;
 using EFT.UI;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using TMPro;
 using UnityEngine;
 
@@ -193,9 +193,7 @@ namespace CraftQueue.Patches
         {
             if (Plugin.Instance == null || !Plugin.Instance.ShowTaskBarButton)
                 return;
-
-            var toggles = AccessTools.Field(typeof(MenuTaskBar), "_toggleButtons").GetValue(taskBar)
-                as Dictionary<EMenuType, AnimatedToggle>;
+            var toggles = taskBar._toggleButtons;
             if (toggles == null || !toggles.TryGetValue(EMenuType.Hideout, out AnimatedToggle hideout) || hideout == null)
                 return;
             Transform wrapper = hideout.transform;

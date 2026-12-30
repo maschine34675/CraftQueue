@@ -38,6 +38,9 @@ namespace CraftQueue.Server.Models
         public int AttemptCount { get; set; }
         [JsonPropertyName("deferralCount")]
         public int DeferralCount { get; set; }
+        [JsonPropertyName("awaitingMaterials")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool AwaitingMaterials { get; set; }
 
         [JsonPropertyName("lastError")]
         public string? LastError { get; set; }
@@ -92,6 +95,7 @@ namespace CraftQueue.Server.Models
             {
                 Status = QueueEntryStatus.NeedsReview;
                 LeaseUntil = null;
+                AwaitingMaterials = false;
                 LastError = "The server stopped while this craft was being started. Verify it in game, then retry or remove it.";
                 UpdatedAt = now;
                 changed = true;

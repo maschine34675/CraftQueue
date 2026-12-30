@@ -29,6 +29,14 @@ public sealed class StationBuiltTests
     {
         Id = new MongoId("5d5c1fd4d582a500650132f0"),
         AreaType = area,
+        ProductionTime = 0,
+        Count = 1,
+        Continuous = false,
+        Locked = false,
+        IsEncoded = false,
+        NeedFuelForAllProductionTime = false,
+        ProductionLimitCount = 0,
+        IsCodeProduction = false,
         Requirements = [.. requirements]
     };
 
@@ -45,7 +53,7 @@ public sealed class StationBuiltTests
         Assert.Equal(1, requiredLevel(recipe(
             HideoutAreas.BoozeGenerator,
             new Requirement { Type = "Item", TemplateId = new MongoId("59e3577886f774176a362503"), Count = 2 })));
-        Assert.Equal(1, requiredLevel(new HideoutProduction { AreaType = HideoutAreas.ScavCase }));
+        Assert.Equal(1, requiredLevel(recipe(HideoutAreas.ScavCase)));
     }
 
     [Fact]

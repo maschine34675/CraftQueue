@@ -46,6 +46,9 @@ namespace CraftQueue.Server
   .btn-cancel { background:var(--red); color:white; }
   .btn-retry { background:var(--blue); color:white; }
   .btn-refresh { border:1px solid var(--border); background:var(--surface2); color:var(--text); }
+  .btn-again { border:1px solid var(--border); background:var(--surface2); color:var(--text); }
+  .times { display:flex; align-items:center; gap:7px; }
+  .times select { padding:5px 9px; font-size:.8rem; }
   .entry { display:flex; align-items:center; gap:11px; margin:5px 0; padding:9px 12px; border-radius:6px; background:var(--surface); border-left:3px solid transparent; }
   .entry:hover { background:var(--surface2); }
   .entry.active { border-left-color:var(--green); }
@@ -104,6 +107,14 @@ namespace CraftQueue.Server
 <div class="toolbar">
   <select id="profileSelect" aria-label="Profile"></select>
   <button id="refreshButton" class="btn btn-refresh" type="button">Refresh</button>
+  <label class="muted times" title="How many times one click on Craft or Queue again queues the recipe. Scav case runs are always queued one at a time.">Queue
+    <select id="queueTimes" aria-label="Crafts queued per click">
+      <option value="1">×1</option>
+      <option value="3">×3</option>
+      <option value="5">×5</option>
+      <option value="10">×10</option>
+    </select>
+  </label>
   <label class="muted"><input type="checkbox" id="autoRefresh" checked> Auto-refresh (5s)</label>
   <span id="statusText" class="status"></span>
 </div>
@@ -148,7 +159,7 @@ const AREAS={0:'Vents',1:'Security',2:'Lavatory',3:'Stash',4:'Generator',5:'Heat
 const brokenIcons=new Set();
 let state={clientOnline:false,raidAutomationActive:false,profileView:false,recipeListAvailable:false,activeProductions:[],availableRecipeIds:[],queueEntries:[],commands:[]};
 let recipes={},profiles=[],recipesLoaded=false,refreshPromise=null,refreshAgain=false,stateReceivedAt=Date.now();
-let pendingActionCommandId='',actionClearTimer=null;
+let pendingActionCommandIds=new Set(),actionTally=null,actionClearTimer=null,queueBusy=false,tallySending=false;
 
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -184,18 +195,70 @@ function showAction(message,isError=false,clearAfter=0){
   }
 }
 
-function reconcilePendingAction(){
-  if(!pendingActionCommandId)return;
-  const command=(state.commands||[]).find(candidate=>candidate.commandId===pendingActionCommandId);
-  if(!command||command.status!=='Completed')return;
+function newTally(kind,total){
+  return {kind,total,ok:0,refused:0,reasons:[],handled:false,startedAt:Date.now()};
+}
 
-  pendingActionCommandId='';
-  if(command.success===false){
-    showAction(command.error||'The EFT client rejected the command.',true,10000);
-  }else if(command.kind==='Enqueue'){
-    showAction('Craft added to the queue.',false,5000);
+function addReason(tally,text){
+  const reason=String(text||'The EFT client rejected the command.');
+  if(!tally.reasons.includes(reason))tally.reasons.push(reason);
+}
+
+function clearPendingAction(){
+  pendingActionCommandIds=new Set();
+  actionTally=null;
+}
+function reportTally(){
+  const t=actionTally;
+  if(!t)return;
+  const waiting=pendingActionCommandIds.size;
+  const failed=t.refused>0;
+  const reason=t.reasons.length
+    ? t.reasons[0]+(t.reasons.length>1?` (and ${t.reasons.length-1} other reason${t.reasons.length>2?'s':''})`:'')
+    : '';
+  let message;
+  if(t.kind==='cancel'){
+    message=waiting?'Waiting for EFT to cancel the production…':failed?(reason||'The EFT client rejected the command.'):'Production cancelled.';
+  }else if(t.total===1){
+    message=waiting?'Waiting for EFT to validate the craft…'
+      :failed?(reason||'The EFT client rejected the command.')
+      :t.handled?'Craft validated and added by the raid executor.':'Craft added to the queue.';
+  }else if(waiting){
+    message=`Waiting for EFT to validate ${waiting} of ${t.total} crafts… (${t.ok} queued${failed?`, ${t.refused} refused`:''} so far)`;
+  }else if(failed){
+    message=`${t.ok} of ${t.total} queued, ${t.refused} refused: ${reason}`;
   }else{
-    showAction('Production cancelled.',false,5000);
+    message=t.handled?`${t.total} crafts validated and added by the raid executor.`:`${t.total} of ${t.total} queued.`;
+  }
+  showAction(message,!waiting&&failed,waiting?0:(failed?10000:5000));
+  if(!waiting)actionTally=null;
+}
+
+function reconcilePendingAction(){
+  if(!pendingActionCommandIds.size||!actionTally)return;
+  const sending=tallySending;
+  let changed=false;
+  for(const id of [...pendingActionCommandIds]){
+    const command=(state.commands||[]).find(candidate=>candidate.commandId===id);
+    if(!command||command.status!=='Completed')continue;
+    pendingActionCommandIds.delete(id);
+    changed=true;
+    if(command.success===false){
+      actionTally.refused++;
+      addReason(actionTally,command.error);
+    }else{
+      actionTally.ok++;
+    }
+  }
+  if(sending)return;
+  if(changed){
+    reportTally();
+    return;
+  }
+  if(Date.now()-actionTally.startedAt>150000){
+    const waiting=pendingActionCommandIds.size;
+    clearPendingAction();
+    showAction(`EFT did not answer ${waiting===1?'the last command':`${waiting} commands`} in time; see Recent Client Commands.`,true,10000);
   }
 }
 
@@ -327,6 +390,25 @@ function isCraftable(recipe,have){
   if(!Array.isArray(have))return true;
   return (recipe.requirements||[]).every((req,index)=>(have[index]??0)>=needOf(recipe,index));
 }
+function queueBlockReason(recipe){
+  if(!recipe)return 'This recipe is not in the crafting list.';
+  if(!(state.clientOnline||state.raidAutomationActive))return 'EFT must be connected to queue a craft.';
+  if(!(state.availableRecipeIds||[]).includes(recipe.recipeId))return 'This recipe is not available for this profile.';
+  if(!isCraftable(recipe,(state.materialAvailability||{})[recipe.recipeId]))return 'Not enough materials in the stash.';
+  return '';
+}
+function queueTimesFor(recipe){return recipe?.isScavCase?1:queueTimes;}
+function timesLabel(recipe){const n=queueTimesFor(recipe);return n>1?` ×${n}`:'';}
+
+function queueAgainButton(recipe,recipeId){
+  const reason=queueBlockReason(recipe);
+  const title=reason
+    ? reason
+    : recipe.isScavCase
+    ? 'Queue one more run. Scav case runs are queued one at a time because they cannot be aborted.'
+    : 'Queue this recipe again';
+  return `<button class="btn btn-again" type="button" data-action="queue-again" data-id="${esc(recipeId)}"${reason?' disabled':''} title="${esc(title)}">Queue again${timesLabel(recipe)}</button>`;
+}
 
 function renderClientBanner(){
   const banner=$('clientBanner');
@@ -360,14 +442,16 @@ function renderActive(){
       : (state.clientOnline?'':' disabled title="EFT must be connected to abort a craft."');
     const rate=Number(production.progressRate??1);
     const paused=rate>0?'':' · paused, the generator is off';
+    const slowed=rate>0&&production.slowed?' · slowed, the generator is off':'';
     const source=state.profileView?' · estimated from the saved profile':'';
     html+=`<div class="entry active">
       ${iconHtml(recipe?.endProduct)}
       <div class="entry-info">
         <div class="entry-name"><span class="name">${esc(production.productName)}</span>${yieldTag(recipe)}</div>
-        <div class="entry-meta">${esc(areaName(production.areaType))}${esc(paused)}${esc(source)}</div>
+        <div class="entry-meta">${esc(areaName(production.areaType))}${esc(paused)}${esc(slowed)}${esc(source)}</div>
       </div>
       <div class="entry-time" data-seconds="${Number(production.timeLeft)||0}" data-rate="${rate}">${rate>0?fmt(production.timeLeft):'Paused'}</div>
+      ${queueAgainButton(recipe,production.recipeId)}
       <button class="btn btn-cancel" type="button" data-action="cancel-active" data-id="${esc(production.recipeId)}" data-instance="${esc(production.instanceId)}"${abortDisabled}>Abort</button>
     </div>`;
   }
@@ -396,6 +480,7 @@ function renderQueue(){
         ${entry.lastError?`<div class="entry-error">${esc(entry.lastError)}</div>`:''}
       </div>
       ${review?`<button class="btn btn-retry" type="button" data-action="retry-queued" data-id="${esc(entry.queueId)}">Retry</button>`:''}
+      ${review?'':queueAgainButton(recipe,entry.recipeId)}
       <button class="btn btn-cancel" type="button" data-action="cancel-queued" data-id="${esc(entry.queueId)}"${locked?' disabled':''}>Cancel</button>
     </div>`;
   }
@@ -428,6 +513,8 @@ function renderCommands(){
 let groupMode=localStorage.getItem('craftqueue-group')||'category';
 let sortMode=localStorage.getItem('craftqueue-sort')||'name';
 let expandedGroups=new Set(JSON.parse(localStorage.getItem('craftqueue-expanded')||'[]'));
+const QUEUE_TIMES=[1,3,5,10];
+let queueTimes=(()=>{const n=Number(localStorage.getItem('craftqueue-times'));return QUEUE_TIMES.includes(n)?n:1;})();
 
 function toggleGroup(name){
   if($('search').value.trim())return;
@@ -494,6 +581,7 @@ function renderRecipes(){
       const have=availability[recipe.recipeId];
       const craftable=isCraftable(recipe,have);
       const disabled=craftDisabled||(craftable?'':' disabled title="Not enough materials in the stash."');
+      const scavNote=recipe.isScavCase&&queueTimes>1&&!disabled?' title="Scav case runs are queued one at a time."':'';
       html+=`<div class="entry${craftable?'':' unavailable'}">
         ${iconHtml(recipe.endProduct)}
         <div class="entry-info">
@@ -502,7 +590,7 @@ function renderRecipes(){
           ${economicsHtml(recipe)}
           ${requirementsHtml(recipe,have)}
         </div>
-        <button class="btn btn-craft" type="button" data-action="enqueue" data-id="${esc(recipe.recipeId)}"${disabled}>Craft</button>
+        <button class="btn btn-craft" type="button" data-action="enqueue" data-id="${esc(recipe.recipeId)}"${disabled}${scavNote}>Craft${timesLabel(recipe)}</button>
       </div>`;
     }
   }
@@ -517,30 +605,67 @@ function renderAll(){
   renderCommands();
   renderRecipes();
 }
+async function queueRecipe(recipeId){
+  const count=queueTimesFor(recipeById(recipeId));
+  const tally=newTally('enqueue',count);
+  pendingActionCommandIds=new Set();
+  actionTally=tally;
+  tallySending=true;
+  try{
+    for(let sent=0;sent<count;sent++){
+      if(count>1)showAction(`Queueing ${sent+1} of ${count}…`);
+      let result;
+      try{
+        result=await api('/api/commands/enqueue','POST',{profileId:profileId(),recipeId});
+      }catch(error){
+        result={success:false,error:error.message};
+      }
+      if(!result.success){
+        tally.refused+=count-sent;
+        addReason(tally,result.error);
+        break;
+      }
+      if(result.handledByServer){tally.ok++;tally.handled=true;}
+      else if(result.commandId)pendingActionCommandIds.add(result.commandId);
+      else tally.ok++;
+    }
+  }finally{
+    tallySending=false;
+  }
+  reportTally();
+}
 
 async function performAction(button){
   const action=button.dataset.action;
+  const queues=action==='enqueue'||action==='queue-again';
+  if(queues&&queueBusy)return;
   button.disabled=true;
+  if(queues)queueBusy=true;
   try{
     let result;
-    if(action==='enqueue'){
-      result=await api('/api/commands/enqueue','POST',{profileId:profileId(),recipeId:button.dataset.id});
-      pendingActionCommandId=result.success?(result.commandId||''):'';
-      showAction(result.success?(result.handledByServer?'Craft validated and added by the raid executor.':'Waiting for EFT to validate the craft…'):result.error,!result.success);
+    if(queues){
+      await queueRecipe(button.dataset.id);
     }else if(action==='cancel-active'){
       result=await api('/api/commands/cancel-active','POST',{profileId:profileId(),recipeId:button.dataset.id,instanceId:button.dataset.instance});
-      pendingActionCommandId=result.success?(result.commandId||''):'';
-      showAction(result.success?'Waiting for EFT to cancel the production…':result.error,!result.success);
+      clearPendingAction();
+      if(result.success&&result.commandId){
+        pendingActionCommandIds=new Set([result.commandId]);
+        actionTally=newTally('cancel',1);
+        reportTally();
+      }else{
+        showAction(result.success?'Production cancelled.':result.error,!result.success);
+      }
     }else if(action==='cancel-queued'){
-      pendingActionCommandId='';
+      clearPendingAction();
       result=await api('/api/queue/cancel','POST',{profileId:profileId(),queueId:button.dataset.id});
       showAction(result.success?'Queue entry removed.':result.error,!result.success,result.success?5000:0);
     }else if(action==='retry-queued'){
-      pendingActionCommandId='';
+      clearPendingAction();
       result=await api('/api/queue/retry','POST',{profileId:profileId(),queueId:button.dataset.id});
       showAction(result.success?'Queue entry is ready to retry.':result.error,!result.success,result.success?5000:0);
     }else if(action==='dismiss-command'){
-      if(pendingActionCommandId===button.dataset.id)pendingActionCommandId='';
+      pendingActionCommandIds.delete(button.dataset.id);
+      if(!pendingActionCommandIds.size)actionTally=null;
       result=await api('/api/commands/dismiss','POST',{profileId:profileId(),commandId:button.dataset.id});
       showAction(result.success?'':result.error,!result.success);
     }
@@ -549,6 +674,7 @@ async function performAction(button){
   }catch(error){
     showAction(error.message,true);
   }finally{
+    if(queues)queueBusy=false;
     button.disabled=false;
   }
 }
@@ -565,7 +691,7 @@ document.addEventListener('keydown',event=>{
   if(group){event.preventDefault();toggleGroup(group.dataset.toggleGroup);}
 });
 $('refreshButton').addEventListener('click',()=>void refresh());
-$('profileSelect').addEventListener('change',()=>{pendingActionCommandId='';showAction('');void refresh();});
+$('profileSelect').addEventListener('change',()=>{clearPendingAction();showAction('');void refresh();});
 $('search').addEventListener('input',renderRecipes);
 $('groupMode').value=groupMode;
 $('groupMode').addEventListener('change',()=>{
@@ -577,6 +703,14 @@ $('sortMode').value=sortMode;
 $('sortMode').addEventListener('change',()=>{
   sortMode=$('sortMode').value;
   localStorage.setItem('craftqueue-sort',sortMode);
+  renderRecipes();
+});
+$('queueTimes').value=String(queueTimes);
+$('queueTimes').addEventListener('change',()=>{
+  queueTimes=Number($('queueTimes').value)||1;
+  localStorage.setItem('craftqueue-times',String(queueTimes));
+  renderActive();
+  renderQueue();
   renderRecipes();
 });
 

@@ -58,6 +58,12 @@ public sealed class ScavCaseTests
             {
                 Id = new MongoId("62710a69adfbd4354d79c58e"),
                 ProductionTime = 8100,
+                EndProducts = new EndProducts
+                {
+                    Common = new MinMax<int>(0, 0),
+                    Rare = new MinMax<int>(0, 0),
+                    Superrare = new MinMax<int>(0, 0)
+                },
                 Requirements = [new Requirement { Type = "Item", TemplateId = Roubles, Count = 95000 }]
             };
             edit(recipe);
