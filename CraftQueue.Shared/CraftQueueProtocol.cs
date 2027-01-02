@@ -5,7 +5,7 @@ namespace CraftQueue.Shared
         public const string ModGuid = "com.maschine.CraftQueue";
         public const string ModName = "CraftQueue";
         public const string PluginName = "maschine-CraftQueue";
-        public const string Version = "3.0.0";
+        public const string Version = "3.0.1";
         public const string SptVersion = "5.0.0";
         public const int WebPort = 38473;
     }

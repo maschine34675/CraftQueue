@@ -2,7 +2,7 @@
 
 CraftQueue moves normal SPT hideout crafting into a central, local web interface. Crafts can be queued across stations, monitored, retried and cancelled without opening each hideout area.
 
-Version 3.0.0 targets SPT 5.0. For SPT 4.1 use version 2.5.0, for SPT 4.0.13 version 1.2.2. Both parts must be installed: the BepInEx client plugin and the server mod.
+Version 3.0.1 targets SPT 5.0. For SPT 4.1 use version 2.5.0, for SPT 4.0.13 version 1.2.2. Both parts must be installed: the BepInEx client plugin and the server mod.
 
 ## Features
 
@@ -96,7 +96,7 @@ Access is protected by two kinds of tokens:
 - The **host link** printed in the server console grants full access to every profile - keep it private.
 - Each EFT client receives a **personal link** in its BepInEx log (`your personal web interface: ...`). That link only ever sees and controls its own profile, so on a co-op server every player can be given their own link safely.
 
-Press **F9** in game to open your personal interface, or click the **CRAFT QUEUE** button in the bottom menu bar next to HIDEOUT (removable via `Show menu bar button`). By default the interface appears as a window over the game; **left Shift+F9** opens it in the external browser instead (its own configurable shortcut). Close the overlay with **F9** or **Escape** while it is focused, with its close button, or by clicking back into the game and pressing F9 again. The window can be moved and resized like any other, and its title bar can be turned off entirely (`Show window title bar`). All keys and the overlay behaviour live in the BepInEx configuration (`Web Interface`). Tokens are minted per server start; the F9 key and the logs always carry the current link.
+Press **F9** in game to open your personal interface, or click the **CRAFT QUEUE** button in the bottom menu bar next to HIDEOUT (removable via `Show menu bar button`). While the bar is too full for another caption, for example next to Fika's DOWNLOAD PROFILE button, the button shows only its icon so the other captions stay on one line; `Menu bar button caption` switches between Auto, Always and Never. By default the interface appears as a window over the game; **left Shift+F9** opens it in the external browser instead (its own configurable shortcut). Close the overlay with **F9** or **Escape** while it is focused, with its close button, or by clicking back into the game and pressing F9 again. The window can be moved and resized like any other, and its title bar can be turned off entirely (`Show window title bar`). All keys and the overlay behaviour live in the BepInEx configuration (`Web Interface`). Tokens are minted per server start; the F9 key and the logs always carry the current link.
 
 The overlay is provided by the **[Anvil-WebOverlay](https://github.com/maschine34675/WebOverlay)** library (version 1.15.0 or newer on SPT 5.0), an optional dependency: install it alongside CraftQueue to get the in-game window. Without the library - or without the Microsoft WebView2 runtime it needs (current Windows 10 and 11 installations already include it), or in exclusive fullscreen, where a window over the game would minimise it - CraftQueue silently uses the external browser instead. Run the game in borderless windowed mode for the overlay.
 

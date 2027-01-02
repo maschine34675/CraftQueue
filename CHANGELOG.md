@@ -9,6 +9,23 @@ bugs; no further 4.1 releases are planned.
 
 ## [Unreleased]
 
+## [3.0.1]
+
+### Forge version notes
+- Fixed: with Fika installed, every caption in the bottom menu bar broke onto two lines. Fika adds a DOWNLOAD PROFILE button there, and together with the CRAFT QUEUE button the bar was too full. The CRAFT QUEUE button now shows only its icon while the bar is too full, and its caption again as soon as there is room.
+- New setting "Menu Bar Button Caption" (F12, Web Interface): Auto, Always or Never.
+- Checked on SPT 5.0.1 with a test entry built like Fika's button.
+
+### Fixed
+- The bottom menu bar shares one row among all its entries. When the entries ask for more width than the bar has, the game narrows every entry by the same share and every caption wraps, not only the one that came last. At 1920 pixels the game's own entries and CRAFT QUEUE ask for 1755; a test entry built like Fika 3.0's DOWNLOAD PROFILE entry raises that to 1966. The button now compares what the entries ask for with the bar's width and drops its caption while the bar is too full. As an icon it takes 38 pixels instead of 150, as much as the settings entry. The caption returns once the bar has had room for it for a second.
+
+### Added
+- Setting `Menu bar button caption` in the section `Web Interface`: `Auto` (default) works as described above, `Always` keeps the caption whatever the bar looks like, `Never` keeps only the icon. It takes effect at once.
+
+### Notes
+- Tested in the game on SPT 5.0.1 at 1920x1080 with a test plugin that adds an entry to the bar with the steps Fika 3.0 uses and the same caption, running before and after CraftQueue's own patch. Not covered by that test: a game with Fika itself, other resolutions, other languages.
+- An entry of another mod that overfills the bar by more than the CRAFT QUEUE caption is wide still makes the captions wrap. The button can only give back its own width.
+
 ## [3.0.0]
 
 ### Forge version notes
@@ -268,6 +285,7 @@ First public release.
 - Works around a vanilla SPT 4.0.13 server bug that crashed every hideout craft
   cancellation.
 
+[3.0.1]: https://github.com/maschine34675/CraftQueue/releases/tag/v3.0.1
 [3.0.0]: https://github.com/maschine34675/CraftQueue/releases/tag/v3.0.0
 [2.5.0]: https://github.com/maschine34675/CraftQueue/releases/tag/v2.5.0
 [2.4.2]: https://github.com/maschine34675/CraftQueue/releases/tag/v2.4.2

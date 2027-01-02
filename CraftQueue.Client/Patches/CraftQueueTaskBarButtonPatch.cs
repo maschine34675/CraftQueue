@@ -9,14 +9,213 @@ using UnityEngine;
 
 namespace CraftQueue.Patches
 {
+    public enum TaskBarCaptionMode
+    {
+        Auto,
+        Always,
+        Never,
+    }
     internal class CraftQueueTaskBarButtonPatch : ModulePatch
     {
         private const string ButtonName = "CraftQueueTaskBarButton";
         private const string IconResource = "CraftQueue.task-bar-icon.png";
 
+        private const string Caption = "CRAFT QUEUE";
+        private const int CompactPaddingRight = 0;
+        private const float CaptionWidthFallback = 100f;
+        private const float CaptionCheckInterval = 0.1f;
+        private const float CaptionSettleTime = 0.5f;
+        private const float CaptionReturnMargin = 8f;
+        private const float CaptionReturnDelay = 1f;
+        private const int CaptionFlipLimit = 4;
+        private const float CaptionFlipWindow = 10f;
+
         private static Texture2D iconTexture;
         private static Sprite iconSprite;
         private static bool iconUnavailable;
+        private static GameObject barClone;
+        private static RectTransform barTabs;
+        private static UnityEngine.UI.HorizontalLayoutGroup barTabsLayout;
+        private static UnityEngine.UI.HorizontalLayoutGroup barButtonLayout;
+        private static TextMeshProUGUI barLabel;
+        private static int fullPaddingRight;
+        private static bool captionHidden;
+        private static float captionExtra;
+        private static float nextCaptionCheck;
+        private static float captionFitsSince;
+        private static TaskBarCaptionMode lastCaptionMode;
+        private static int captionFlips;
+        private static float captionFlipWindowStart;
+        private static bool captionLatched;
+        internal static void Tick()
+        {
+            if ((object)barClone == null)
+                return;
+            float now = Time.unscaledTime;
+            if (now < nextCaptionCheck)
+                return;
+            nextCaptionCheck = now + CaptionCheckInterval;
+
+            try
+            {
+                updateCaption(now);
+            }
+            catch (System.Exception ex)
+            {
+                barClone = null;
+                Plugin.Instance?.LogTaskBarButtonDiagnostic("the caption check failed and is off until the menu bar is rebuilt ("
+                    + ex.GetType().Name + ": " + ex.Message + ")");
+            }
+        }
+
+        private static void updateCaption(float now)
+        {
+            if (barClone == null || barLabel == null)
+            {
+                barClone = null;
+                return;
+            }
+            if (!barClone.activeInHierarchy)
+            {
+                captionFitsSince = -1f;
+                return;
+            }
+
+            TaskBarCaptionMode mode = Plugin.Instance != null ? Plugin.Instance.TaskBarCaption : TaskBarCaptionMode.Auto;
+            if (mode != lastCaptionMode)
+            {
+                lastCaptionMode = mode;
+                captionFlips = 0;
+                captionLatched = false;
+                captionFitsSince = -1f;
+            }
+
+            bool hide;
+            string reason;
+            if (mode == TaskBarCaptionMode.Never)
+            {
+                hide = true;
+                reason = "setting Never";
+            }
+            else if (mode == TaskBarCaptionMode.Always || barTabs == null || barTabsLayout == null)
+            {
+                hide = false;
+                reason = mode == TaskBarCaptionMode.Always ? "setting Always" : "the bar's layout is unknown";
+            }
+            else
+            {
+                float available = barTabs.rect.width;
+                float preferred = barTabsLayout.preferredWidth;
+                if (available < 1f || preferred < 1f)
+                    return;
+
+                if (!captionHidden)
+                {
+                    float width = barLabel.preferredWidth;
+                    if (width > 1f)
+                        captionExtra = width + fullPaddingRight - CompactPaddingRight;
+                    hide = preferred > available + 0.5f;
+                }
+                else
+                {
+                    bool fits = !captionLatched && preferred + captionExtra <= available - CaptionReturnMargin;
+                    if (!fits)
+                        captionFitsSince = -1f;
+                    else if (captionFitsSince < 0f)
+                        captionFitsSince = now;
+                    hide = !fits || now - captionFitsSince < CaptionReturnDelay;
+                }
+                reason = "the entries ask for " + (captionHidden ? preferred + captionExtra : preferred).ToString("0")
+                    + " px with the caption, the bar has " + available.ToString("0");
+
+                if (hide != captionHidden)
+                {
+                    if (now - captionFlipWindowStart > CaptionFlipWindow)
+                    {
+                        captionFlipWindowStart = now;
+                        captionFlips = 0;
+                    }
+                    if (++captionFlips > CaptionFlipLimit)
+                    {
+                        captionLatched = true;
+                        hide = true;
+                        reason = "the bar's width keeps changing, the caption stays off until the menu bar is rebuilt";
+                        if (captionHidden)
+                            Plugin.Instance?.LogTaskBarButtonDiagnostic("caption off: " + reason);
+                    }
+                }
+            }
+
+            if (hide == captionHidden)
+                return;
+
+            setCaptionHidden(hide, true);
+            nextCaptionCheck = now + CaptionSettleTime;
+            Plugin.Instance?.LogTaskBarButtonDiagnostic((hide ? "caption off: " : "caption on: ") + reason);
+        }
+        private static void evaluateNow()
+        {
+            if ((object)barClone == null)
+                return;
+
+            try
+            {
+                if (barClone == null || barTabs == null || !barClone.activeInHierarchy)
+                    return;
+                UnityEngine.UI.LayoutRebuilder.ForceRebuildLayoutImmediate(barTabs);
+                updateCaption(Time.unscaledTime);
+            }
+            catch (System.Exception ex)
+            {
+                Plugin.Instance?.LogTaskBarButtonDiagnostic("the caption check after a repair failed ("
+                    + ex.GetType().Name + ": " + ex.Message + ")");
+            }
+        }
+
+        private static void setCaptionHidden(bool hidden, bool layoutNow)
+        {
+            captionHidden = hidden;
+            captionFitsSince = -1f;
+            if (barLabel != null)
+                barLabel.text = captionText();
+            if (barButtonLayout != null)
+            {
+                barButtonLayout.padding.right = hidden ? CompactPaddingRight : fullPaddingRight;
+                RectTransform rect = barButtonLayout.GetComponent<RectTransform>();
+                if (rect != null)
+                    UnityEngine.UI.LayoutRebuilder.MarkLayoutForRebuild(rect);
+            }
+            if (layoutNow && barTabs != null && barClone != null && barClone.activeInHierarchy)
+                UnityEngine.UI.LayoutRebuilder.ForceRebuildLayoutImmediate(barTabs);
+        }
+        private static string captionText()
+        {
+            return captionHidden ? string.Empty : Caption;
+        }
+
+        private static void registerBar(GameObject clone, Transform tabs, AnimatedToggle toggle, TextMeshProUGUI label)
+        {
+            barClone = null;
+            if (label == null)
+                return;
+
+            barTabs = tabs.GetComponent<RectTransform>();
+            barTabsLayout = tabs.GetComponent<UnityEngine.UI.HorizontalLayoutGroup>();
+            barButtonLayout = toggle.GetComponent<UnityEngine.UI.HorizontalLayoutGroup>();
+            barLabel = label;
+            fullPaddingRight = barButtonLayout != null ? barButtonLayout.padding.right : 0;
+            captionHidden = false;
+            captionExtra = CaptionWidthFallback + fullPaddingRight - CompactPaddingRight;
+            captionFlips = 0;
+            captionLatched = false;
+            captionFitsSince = -1f;
+            captionFlipWindowStart = Time.unscaledTime;
+            lastCaptionMode = Plugin.Instance.TaskBarCaption;
+            nextCaptionCheck = 0f;
+            barClone = clone;
+            if (lastCaptionMode == TaskBarCaptionMode.Never)
+                setCaptionHidden(true, false);
+        }
 
         protected override MethodBase GetTargetMethod()
         {
@@ -154,7 +353,7 @@ namespace CraftQueue.Patches
                 || !label.enabled
                 || label.color.a < 0.9f
                 || label.canvasRenderer.GetAlpha() < 0.9f
-                || label.rectTransform.rect.width < 5f
+                || (!captionHidden && label.rectTransform.rect.width < 5f)
                 || label.transform.lossyScale.x < 0.01f;
         }
         private static void reportAndHeal(TextMeshProUGUI label, string stage)
@@ -185,8 +384,8 @@ namespace CraftQueue.Patches
             }
             if (label.canvasRenderer.GetAlpha() < 0.9f)
                 label.canvasRenderer.SetAlpha(1f);
-            if (label.text != "CRAFT QUEUE")
-                label.text = "CRAFT QUEUE";
+            if (label.text != captionText())
+                label.text = captionText();
         }
 
         private static void addButton(MenuTaskBar taskBar)
@@ -225,7 +424,7 @@ namespace CraftQueue.Patches
                 for (Transform step = label.transform; step != null && step != clone.transform; step = step.parent)
                     step.gameObject.SetActive(true);
                 label.enabled = true;
-                label.text = "CRAFT QUEUE";
+                label.text = Caption;
                 label.SetAllDirty();
             }
 
@@ -237,6 +436,8 @@ namespace CraftQueue.Patches
             AnimatedToggle toggle = clone.GetComponentInChildren<AnimatedToggle>(true);
             if (toggle == null)
                 return;
+
+            registerBar(clone, parent, toggle, label);
             Plugin.Instance.RunDelayed(0.2f, () =>
             {
                 if (toggle == null || label == null)
@@ -245,6 +446,7 @@ namespace CraftQueue.Patches
                 reportAndHeal(label, "after ToggleSilent");
                 unlockClone(clone);
                 applyIcon(clone);
+                evaluateNow();
             });
             Plugin.Instance.RunDelayed(1.5f, () =>
             {
@@ -259,6 +461,7 @@ namespace CraftQueue.Patches
                 }
                 reportAndHeal(label, "final");
                 applyIcon(clone);
+                evaluateNow();
             });
             toggle.onValueChanged.AddListener(pressed =>
             {

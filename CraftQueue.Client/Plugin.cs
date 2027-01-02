@@ -82,10 +82,13 @@ namespace CraftQueue
         private ConfigEntry<bool> useOverlay;
         private ConfigEntry<bool> showOverlayFrame;
         private ConfigEntry<bool> showTaskBarButton;
+        private ConfigEntry<CraftQueue.Patches.TaskBarCaptionMode> taskBarCaption;
 
         internal static Plugin Instance { get; private set; }
 
         internal bool ShowTaskBarButton => this.showTaskBarButton.Value;
+
+        internal CraftQueue.Patches.TaskBarCaptionMode TaskBarCaption => this.taskBarCaption.Value;
         internal void OpenWebInterfaceFromTaskBar()
         {
             this.openWebInterface(false);
@@ -184,6 +187,11 @@ namespace CraftQueue
                 "Show menu bar button",
                 true,
                 tagged("Show Menu Bar Button", 10, "Add a CRAFT QUEUE button to the bottom menu bar, next to HIDEOUT. Takes effect when the menu is next rebuilt (usually the next game start)."));
+            this.taskBarCaption = this.Config.Bind(
+                "Web Interface",
+                "Menu bar button caption",
+                CraftQueue.Patches.TaskBarCaptionMode.Auto,
+                tagged("Menu Bar Button Caption", 5, "Auto shows the CRAFT QUEUE caption while the bottom menu bar has room for it and only the icon when it does not, for example next to Fika's DOWNLOAD PROFILE button. Always keeps the caption, Never keeps only the icon. Takes effect at once."));
 
             try
             {
@@ -199,6 +207,7 @@ namespace CraftQueue
         internal void DriverUpdate()
         {
             this.runDueActions();
+            CraftQueue.Patches.CraftQueueTaskBarButtonPatch.Tick();
             if (this.openInBrowserKey.Value.IsDown())
                 this.openWebInterface(true);
             else if (this.openWebInterfaceKey.Value.IsDown())

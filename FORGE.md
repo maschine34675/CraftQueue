@@ -28,7 +28,7 @@ Description (markdown):
 ## Usage
 
 1. Extract the archive into your SPT folder (`BepInEx` + `SPT_Runtime`). Optional, for the overlay: **Anvil-WebOverlay** (1.15.0 or newer on SPT 5.0).
-2. Start the server and EFT, then press **F9** or click **CRAFT QUEUE** in the menu bar. Left Shift+F9 forces the browser; all keys are configurable.
+2. Start the server and EFT, then press **F9** or click the **CRAFT QUEUE** button in the menu bar (only its icon shows while the bar is too full). Left Shift+F9 forces the browser; all keys are configurable.
 
 The page runs on the server machine and is reachable over LAN. Every player gets a personal link that only sees their own profile; the host link in the server console manages all profiles.
 
