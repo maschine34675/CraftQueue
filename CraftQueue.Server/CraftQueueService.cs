@@ -3,6 +3,7 @@ using CraftQueue.Server.Stores;
 using Microsoft.Extensions.Logging;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.Controllers;
+using SPTarkov.Server.Core.Extensions;
 using SPTarkov.Server.Core.Helpers.Items;
 using SPTarkov.Server.Core.Helpers.Profile;
 using SPTarkov.Server.Core.Models.Spt.Tables;
@@ -14,6 +15,7 @@ using SPTarkov.Server.Core.Models.Enums;
 using SPTarkov.Server.Core.Models.Enums.Hideout;
 using SPTarkov.Server.Core.Routers;
 using SPTarkov.Server.Core.Servers;
+using SPTarkov.Server.Core.Services.Commerce;
 using SPTarkov.Server.Core.Services.Ragfair;
 using System;
 using System.Collections.Concurrent;
@@ -33,6 +35,8 @@ namespace CraftQueue.Server
         TemplateTable templateTable,
         ItemHelper itemHelper,
         HideoutHelper hideoutHelper,
+        ProfileHelper profileHelper,
+        FenceService fenceService,
         HideoutController hideoutController,
         EventOutputHolder eventOutputHolder,
         RagfairPriceService ragfairPriceService,
@@ -953,7 +957,76 @@ namespace CraftQueue.Server
             }
             state.MaterialAvailability = getMaterialAvailabilityCached(sessionId, runtime, availabilityScope);
             state.RequirementNeeds = getRequirementNeeds(sessionId);
+            state.CraftTimes = getCraftTimes(sessionId);
             return state;
+        }
+        private Dictionary<string, int>? getCraftTimes(MongoId sessionId)
+        {
+            try
+            {
+                _ = GetRecipes();
+                List<(string RecipeId, double Seconds, bool ScavCase)> recipes;
+                lock (recipeCacheLock)
+                {
+                    if (cachedProductionLookup == null)
+                        return null;
+                    recipes = cachedProductionLookup
+                        .Select(pair => (
+                            pair.Key,
+                            orZero(pair.Value.ProductionTime),
+                            cachedScavRecipeIds?.Contains(pair.Key) == true))
+                        .ToList();
+                }
+
+                PmcData pmcData = getPmcData(sessionId);
+                var crafting = globalTable.Configuration?.SkillsSettings?.Crafting;
+                double craftReduction = pmcData.GetSkillBonusMultipliedBySkillLevel(
+                    SkillTypes.Crafting,
+                    crafting?.ProductionTimeReductionPerLevel ?? 0);
+                double scavCaseReduction = pmcData.GetSkillBonusMultipliedBySkillLevel(
+                    SkillTypes.Crafting,
+                    crafting?.CraftTimeReductionPerLevel ?? 0);
+                double? fenceModifier = fenceService.GetFenceInfo(pmcData)?.ScavCaseTimeModifier;
+                bool developerProfile = profileHelper.IsDeveloperAccount(sessionId);
+
+                Dictionary<string, int>? result = null;
+                foreach ((string recipeId, double seconds, bool scavCase) in recipes)
+                {
+                    int adjusted = scavCase
+                        ? adjustedScavCaseSeconds(seconds, scavCaseReduction, fenceModifier, developerProfile)
+                        : adjustedCraftSeconds(seconds, craftReduction, developerProfile);
+                    if (adjusted == (int)seconds)
+                        continue;
+                    result ??= new Dictionary<string, int>(StringComparer.Ordinal);
+                    result[recipeId] = adjusted;
+                }
+                return result;
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "[CraftQueue] Per-profile craft times for {ProfileId} could not be computed.", sessionId);
+                return null;
+            }
+        }
+        internal static int adjustedCraftSeconds(double baseSeconds, double craftingReduction, bool developerProfile)
+        {
+            double seconds = baseSeconds - baseSeconds * craftingReduction;
+            if (seconds > 0 && developerProfile)
+                seconds = 40;
+            if (seconds < 5)
+                seconds = 5;
+            return (int)Math.Round(seconds);
+        }
+        internal static int adjustedScavCaseSeconds(
+            double baseSeconds,
+            double craftingReduction,
+            double? fenceModifier,
+            bool developerProfile)
+        {
+            if (developerProfile)
+                return 40;
+            double seconds = baseSeconds - baseSeconds * craftingReduction;
+            return (int)(fenceModifier.HasValue ? seconds * fenceModifier.Value : seconds);
         }
         private Dictionary<string, List<int>>? getRequirementNeeds(MongoId sessionId)
         {
@@ -3198,6 +3271,7 @@ namespace CraftQueue.Server
         public bool RecipeListAvailable { get; set; }
         public Dictionary<string, List<int>> MaterialAvailability { get; set; } = [];
         public Dictionary<string, List<int>>? RequirementNeeds { get; set; }
+        public Dictionary<string, int>? CraftTimes { get; set; }
         public List<ActiveProductionView> ActiveProductions { get; set; } = [];
         public List<string> AvailableRecipeIds { get; set; } = [];
         public List<QueueEntryView> QueueEntries { get; set; } = [];

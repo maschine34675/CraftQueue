@@ -2,7 +2,7 @@
 
 CraftQueue moves normal SPT hideout crafting into a central, local web interface. Crafts can be queued across stations, monitored, retried and cancelled without opening each hideout area.
 
-Version 3.0.1 targets SPT 5.0. For SPT 4.1 use version 2.5.0, for SPT 4.0.13 version 1.2.2. Both parts must be installed: the BepInEx client plugin and the server mod.
+Version 3.0.2 targets SPT 5.0. For SPT 4.1 use version 2.5.0, for SPT 4.0.13 version 1.2.2. Both parts must be installed: the BepInEx client plugin and the server mod.
 
 ## Features
 
@@ -16,7 +16,7 @@ Version 3.0.1 targets SPT 5.0. For SPT 4.1 use version 2.5.0, for SPT 4.0.13 ver
 - Full recipe browser with search by product, requirement, category or station - showing exactly the recipes your profile has unlocked.
 - Cancelling a running craft returns its **tools** to the stash (vanilla would silently destroy them). If the stash has no room for them, the cancel is refused instead. Ingredients stay consumed, as in vanilla.
 - Every entry states how many items the craft yields, in the browser, the queue and on running crafts.
-- The recipe browser shows what a craft is worth: estimated material cost, sale value of the yield, profit, and profit per hour of craft time - with sort orders for both. Prices are rough market estimates (flea, falling back to the handbook); tools are not counted as cost because the craft returns them.
+- The recipe browser shows what a craft is worth: estimated material cost, sale value of the yield, profit, and profit per hour of craft time - with sort orders for both. The craft time shown is the one for your profile: the Crafting skill shortens it, and Fence's standing changes a scav case run. Prices are rough market estimates (flea, falling back to the handbook); tools are not counted as cost because the craft returns them.
 - Crafts spend **plain materials before found-in-raid ones** when either would satisfy a requirement, so the FiR items quests ask for stay in the stash. Recipes that explicitly require found-in-raid materials are unaffected.
 - Queue entries survive server restarts. Interrupted starts become a visible `Needs Review` entry instead of a silent duplicate or loss.
 - Press **F9** in game to open your personal web interface: as a window over the game when Anvil-WebOverlay is installed, otherwise in the default browser.

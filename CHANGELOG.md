@@ -9,6 +9,23 @@ bugs; no further 4.1 releases are planned.
 
 ## [Unreleased]
 
+## [3.0.2]
+
+### Forge version notes
+- Fixed: the recipe list in the web interface showed craft times without your Crafting skill bonus. Only the list was wrong: crafts started through the queue already ran for the shorter time. It now shows the time a craft takes for your profile, and the "Craft time" sort order and profit per hour use it too. Scav case runs take Fence's standing into account.
+- Checked on SPT 5.0.1 with Crafting level 40.
+
+### Fixed
+- The recipe list showed each recipe's time as the hideout tables hold it. SPT shortens that time when it registers a craft: by the Crafting skill for a craft, by the Crafting skill and Fence's standing for a scav case run, and to a flat 40 seconds for a profile of the SPT Developer edition. The list now shows that per-profile time, and the "Craft time" sort order and profit per hour are worked out with it. A time that differs from the recipe's own carries a tooltip naming the recipe's own.
+
+### Notes
+- Reported as crafts from the queue ignoring the Crafting skill. Measured on SPT 5.0.1 with Crafting level 40 and a craft of 1560 seconds. Started through the queue from the main menu: the server registered 1092 seconds, the game counted down 1092, and the craft was collected 1085 seconds after its start. Started by the server during a raid: the server registered 1092 seconds. The list named 26 minutes for that craft throughout.
+- The countdown of a running craft was the real remaining time before this change and still is.
+- The scav case times in the list match the factor the game itself holds for the test profile (0.35: Crafting 0.7 times Fence 0.5).
+- With the same profile set to the SPT Developer edition, the list showed 40 seconds for every recipe.
+- Not run in the game: starting a scav case run, starting a craft on a profile of the SPT Developer edition, a modified Crafting bonus.
+- Going by their code, the same list in 2.5.0 (SPT 4.1) and 1.2.2 (SPT 4.0.13) shows the recipe's own time. Those lines were not run for this and get no fix.
+
 ## [3.0.1]
 
 ### Forge version notes
@@ -285,6 +302,7 @@ First public release.
 - Works around a vanilla SPT 4.0.13 server bug that crashed every hideout craft
   cancellation.
 
+[3.0.2]: https://github.com/maschine34675/CraftQueue/releases/tag/v3.0.2
 [3.0.1]: https://github.com/maschine34675/CraftQueue/releases/tag/v3.0.1
 [3.0.0]: https://github.com/maschine34675/CraftQueue/releases/tag/v3.0.0
 [2.5.0]: https://github.com/maschine34675/CraftQueue/releases/tag/v2.5.0

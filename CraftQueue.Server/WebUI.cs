@@ -345,6 +345,21 @@ function needOf(recipe,index){
   const needs=state.requirementNeeds?.[recipe.recipeId];
   return Array.isArray(needs)&&typeof needs[index]==='number'?needs[index]:recipe.requirements[index].count;
 }
+function timeOf(recipe){
+  const seconds=state.craftTimes?.[recipe.recipeId];
+  return typeof seconds==='number'?seconds:recipe.productionTime;
+}
+function perHourOf(recipe){
+  const seconds=timeOf(recipe);
+  if(seconds===recipe.productionTime)return recipe.profitPerHour||0;
+  return seconds>0?Math.trunc((recipe.profit||0)*3600/seconds):0;
+}
+
+function timeHtml(recipe){
+  const seconds=timeOf(recipe),own=recipe.productionTime;
+  if(seconds===own||!(own>0))return fmt(seconds);
+  return `<span title="For your profile. The recipe's own time is ${fmt(own)}.">${fmt(seconds)}</span>`;
+}
 
 function requirementsHtml(recipe,have){
   const requirements=recipe.requirements;
@@ -377,7 +392,7 @@ function economicsHtml(recipe){
     <span title="This product has no flea or handbook price, so no profit can be estimated">no market price</span>
   </div>`;
   const profit=recipe.profit||0;
-  const perHour=recipe.profitPerHour||0;
+  const perHour=perHourOf(recipe);
   const cls=profit<0?'loss':'gain';
   return `<div class="econ">
     <span title="Estimated material cost, tools excluded">${money(cost)} → ${money(value)}</span>
@@ -564,9 +579,9 @@ function renderRecipes(){
   let html='';
   for(const [name,items] of [...groups.entries()].sort((a,b)=>a[0].localeCompare(b[0]))){
     items.sort(
-      sortMode==='time'?(a,b)=>(a.productionTime-b.productionTime)||a.productName.localeCompare(b.productName)
+      sortMode==='time'?(a,b)=>(timeOf(a)-timeOf(b))||a.productName.localeCompare(b.productName)
       :sortMode==='profit'?(a,b)=>((b.profit||0)-(a.profit||0))||a.productName.localeCompare(b.productName)
-      :sortMode==='profitPerHour'?(a,b)=>((b.profitPerHour||0)-(a.profitPerHour||0))||a.productName.localeCompare(b.productName)
+      :sortMode==='profitPerHour'?(a,b)=>(perHourOf(b)-perHourOf(a))||a.productName.localeCompare(b.productName)
       :(a,b)=>a.productName.localeCompare(b.productName));
     const craftableCount=items.filter(recipe=>isCraftable(recipe,availability[recipe.recipeId])).length;
     const countLabel=state.materialAvailability
@@ -586,7 +601,7 @@ function renderRecipes(){
         ${iconHtml(recipe.endProduct)}
         <div class="entry-info">
           <div class="entry-name"><span class="name">${esc(recipe.productName)}</span>${yieldTag(recipe)}</div>
-          <div class="entry-meta">${esc(areaName(recipe.areaType))} · ${fmt(recipe.productionTime)}</div>
+          <div class="entry-meta">${esc(areaName(recipe.areaType))} · ${timeHtml(recipe)}</div>
           ${economicsHtml(recipe)}
           ${requirementsHtml(recipe,have)}
         </div>
